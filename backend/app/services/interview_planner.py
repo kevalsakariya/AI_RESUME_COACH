@@ -35,7 +35,8 @@ class InterviewPlannerService:
             target_topic = interview.weak_topics[0].topic_name
         elif resume.projects and current_step % 3 == 0:
             question_type = "project"
-            target_topic = resume.projects[0].title
+            proj_idx = (current_step // 3) % len(resume.projects)
+            target_topic = resume.projects[proj_idx].title if hasattr(resume.projects[proj_idx], 'title') else str(resume.projects[proj_idx])
         elif resume.technologies:
             tech_idx = current_step % len(resume.technologies)
             target_topic = resume.technologies[tech_idx].name

@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     # Colab AI Integration
     COLAB_AI_BASE_URL: str = "https://lesser-foothold-wrecking.ngrok-free.dev"
-    COLAB_API_TIMEOUT: int = 120
+    COLAB_API_TIMEOUT: int = 200
 
     # Rate Limiting & Uploads
     MAX_UPLOAD_SIZE_MB: int = 10

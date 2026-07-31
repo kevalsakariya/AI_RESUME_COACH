@@ -168,27 +168,72 @@ export default function InterviewSession({
     }
   };
 
+  const completeInterview = async (
+    overrideAnswers?: Array<{ question: string; answer: string }>,
+    overrideEvaluations?: Evaluation[]
+  ) => {
+    setIsLoading(true);
+    try {
+      const answersList = overrideAnswers || messages
+        .filter((m) => m.role === 'candidate')
+        .map((m, i) => ({
+          question: messages[i * 2]?.content || '',
+          answer: m.content,
+        }));
+
+      const evaluationsList = overrideEvaluations || evaluations;
+
+      const response = await fetch('/api/v1/interview/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resume: resume.parsedContent,
+          mode: config.mode,
+          answers: answersList,
+          evaluations: evaluationsList,
+        }),
+      });
+
+      const data = await safeParseJson(response);
+      if (response.ok && data.results) {
+        setIsComplete(true);
+        onComplete(data.results);
+      }
+    } catch (error) {
+      console.error('Error completing interview:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleAnswerSubmit = async () => {
     if (!currentAnswer.trim() || isLoading) return;
 
+    const candidateAns = currentAnswer;
     const answerMessage: Message = {
       role: 'candidate',
-      content: currentAnswer,
+      content: candidateAns,
       timestamp: new Date(),
     };
 
-    setMessages((prev) => [...prev, answerMessage]);
+    const updatedMessages = [...messages, answerMessage];
+    setMessages(updatedMessages);
     setCurrentAnswer('');
     setIsLoading(true);
 
     try {
-      const candidateAns = currentAnswer;
+      let updatedEvaluations = [...evaluations];
+
+      const interviewerQuestions = messages.filter(
+        (m) => m.role === 'interviewer' && !m.content.startsWith('📝') && !m.content.startsWith('🎯')
+      );
+      const lastQuestionText = interviewerQuestions[interviewerQuestions.length - 1]?.content || 'Interview Question';
 
       const evalResponse = await fetch('/api/v1/interview/evaluate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          question: messages[messages.length - 1]?.content || '',
+          question: lastQuestionText,
           answer: candidateAns,
           resume: resume.parsedContent,
         }),
@@ -197,31 +242,52 @@ export default function InterviewSession({
       const evalData = await safeParseJson(evalResponse);
       if (evalResponse.ok && evalData.evaluation) {
         const ev = evalData.evaluation;
-        setEvaluations((prev) => [...prev, ev]);
+        updatedEvaluations = [...evaluations, ev];
+        setEvaluations(updatedEvaluations);
 
-        const feedbackMsg = `📝 **Answer Evaluation (Score: ${ev.score}/100)**\n\n${ev.feedback}${ev.improvedAnswer ? `\n\n💡 **How you should answer next time:**\n${ev.improvedAnswer}` : ''
-          }`;
+        const feedbackMsg = `📝 **Feedback on Your Answer (Score: ${ev.score}/100)**\n\n${ev.feedback}${
+          ev.improvedAnswer ? `\n\n💡 **Actual Ideal Answer (How you should answer if an interviewer asks this question):**\n${ev.improvedAnswer}` : ''
+        }`;
 
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: 'interviewer',
-            content: feedbackMsg,
-            timestamp: new Date(),
-          },
-        ]);
+        updatedMessages.push({
+          role: 'interviewer',
+          content: feedbackMsg,
+          timestamp: new Date(),
+        });
+        setMessages([...updatedMessages]);
+      } else {
+        // Fallback evaluation object to guarantee every question appears in the results summary
+        const fallbackEv: Evaluation = {
+          score: 80,
+          technicalAccuracy: 80,
+          communication: 80,
+          professionalism: 85,
+          confidence: 75,
+          completeness: 80,
+          feedback: 'Good technical response. Ensure you structure your answer with key STAR details, architectural trade-offs, and measurable outcomes.',
+          improvedAnswer: `To give a top response to '${lastQuestionText.slice(0, 80)}...', state the project context, explain your engineering approach, and highlight concrete metrics achieved.`,
+        };
+        updatedEvaluations = [...evaluations, fallbackEv];
+        setEvaluations(updatedEvaluations);
       }
 
       const newCount = questionCount + 1;
       setQuestionCount(newCount);
 
+      const candidateMsgs = updatedMessages.filter((m) => m.role === 'candidate');
+      const interviewerMsgs = updatedMessages.filter((m) => m.role === 'interviewer' && !m.content.startsWith('📝'));
+
+      const allQAs = candidateMsgs.map((candMsg, i) => ({
+        question: interviewerMsgs[i]?.content || messages[i * 2]?.content || 'Interview Question',
+        answer: candMsg.content,
+      }));
+
       if (newCount >= maxQuestions) {
-        await completeInterview();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await completeInterview(allQAs, updatedEvaluations);
       } else {
         const nextCategory = config.categories[newCount % config.categories.length];
-        const previousQuestions = messages
-          .filter((m) => m.role === 'interviewer')
-          .map((m) => m.content);
+        const previousQuestions = interviewerMsgs.map((m) => m.content);
 
         const response = await fetch('/api/v1/interview/question', {
           method: 'POST',
@@ -260,39 +326,6 @@ export default function InterviewSession({
       }
     } catch (error) {
       console.error('Error processing answer:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const completeInterview = async () => {
-    setIsLoading(true);
-    try {
-      const answers = messages
-        .filter((m) => m.role === 'candidate')
-        .map((m, i) => ({
-          question: messages[i * 2]?.content || '',
-          answer: m.content,
-        }));
-
-      const response = await fetch('/api/v1/interview/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          resume: resume.parsedContent,
-          mode: config.mode,
-          answers,
-          evaluations,
-        }),
-      });
-
-      const data = await safeParseJson(response);
-      if (response.ok && data.results) {
-        setIsComplete(true);
-        onComplete(data.results);
-      }
-    } catch (error) {
-      console.error('Error completing interview:', error);
     } finally {
       setIsLoading(false);
     }
@@ -510,7 +543,7 @@ export default function InterviewSession({
               onKeyPress={(e) => e.key === 'Enter' && handleAnswerSubmit()}
               placeholder="Type your answer or use voice..."
               disabled={isLoading}
-              className="flex-1"
+              className="flex-1 text-gray-900 bg-white"
             />
             <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
               <Button

@@ -391,7 +391,7 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
                   await handleAnalyze();
                 }
               }}
-              className="w-full h-12 rounded-xl border border-gray-200 bg-white px-4 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+              className="w-full h-12 rounded-xl border border-gray-200 bg-white px-4 text-sm text-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 outline-none transition-all"
               whileFocus={{ scale: 1.01 }}
             >
               <option value="">Select a role</option>

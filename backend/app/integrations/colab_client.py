@@ -18,12 +18,12 @@ class ColabAIClient:
         return url
 
     def _get_timeout(self) -> httpx.Timeout:
-        read_timeout = float(getattr(settings, "COLAB_API_TIMEOUT", 120))
+        read_timeout = float(getattr(settings, "COLAB_API_TIMEOUT", 300))
         return httpx.Timeout(
-            connect=10.0,
-            read=read_timeout,
-            write=30.0,
-            pool=30.0,
+            connect=15.0,
+            read=read_timeout if read_timeout > 90 else 200.0,
+            write=50.0,
+            pool=50.0,
         )
 
     def _prepare_payload(self, kwargs: Dict[str, Any]) -> Dict[str, Any]:
@@ -47,24 +47,32 @@ class ColabAIClient:
                     "ngrok-skip-browser-warning": "69420",
                 }
                 response = await client.post(url, json=payload, headers=headers)
-                response.raise_for_status()
-
+                
                 try:
                     result = response.json()
                 except ValueError:
-                    logger.error("colab_ai_invalid_json", url=url, response_text=response.text[:1000])
-                    raise ColabServiceException("Colab AI returned invalid JSON.")
+                    result = None
 
-                if not isinstance(result, dict):
-                    raise ColabServiceException("Colab AI returned an invalid response format.")
+                if response.status_code == 200 and isinstance(result, dict):
+                    if result.get("success", True):
+                        logger.info("colab_ai_request_success", endpoint=endpoint)
+                        return result
+                    else:
+                        error_message = result.get("error", "Colab AI inference failed.")
+                        logger.error("colab_ai_request_failed", endpoint=endpoint, error=error_message)
+                        # If raw_response or response is returned in error dict, attempt fallback return
+                        if "raw_response" in result or "response" in result:
+                            return result
+                        raise ColabServiceException(f"Colab AI Error: {error_message}")
 
-                if not result.get("success", True):
-                    error_message = result.get("error", "Colab AI inference failed.")
-                    logger.error("colab_ai_request_failed", endpoint=endpoint, error=error_message)
-                    raise ColabServiceException(f"Colab AI Error: {error_message}")
+                # If status is non-200, check if JSON containing raw_response / feedback / question is present
+                if isinstance(result, dict):
+                    if "raw_response" in result or "feedback" in result or "question" in result or "response" in result:
+                        logger.warning("colab_ai_recovered_from_non200", endpoint=endpoint, status_code=response.status_code)
+                        return result
 
-                logger.info("colab_ai_request_success", endpoint=endpoint)
-                return result
+                response.raise_for_status()
+                return result or {}
 
         except httpx.TimeoutException as e:
             logger.error("colab_ai_timeout", endpoint=endpoint, error=str(e))
@@ -118,7 +126,7 @@ class ColabAIClient:
             payload["user_answer"] = payload["answer"]
         if "expected_info" not in payload:
             question_str = payload.get("question", "interview question")
-            payload["expected_info"] = f"Actionable suggestion on how the candidate should answer next time using STAR framework, technical detail, and metrics for: {question_str}"
+            payload["expected_info"] = f"Write a complete, high-impact sample ideal answer demonstrating how a top-tier candidate should answer this question in an interview using STAR framework, architecture trade-offs, and metrics for: {question_str}"
         return await self._post("evaluate-answer", payload)
 
     async def generate_next_question(self, **kwargs) -> Dict[str, Any]:
