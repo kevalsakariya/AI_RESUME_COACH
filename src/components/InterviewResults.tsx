@@ -110,7 +110,7 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
         </CardHeader>
         <CardContent>
           {score !== undefined && (
-            <motion.div 
+            <motion.div
               className="mb-6 text-center"
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -153,7 +153,7 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
                     </defs>
                   </svg>
                   <div className="absolute inset-0 flex items-center justify-center">
-                    <motion.div 
+                    <motion.div
                       className="text-5xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent"
                       initial={{ scale: 0.5, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
@@ -163,22 +163,22 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
                     </motion.div>
                   </div>
                 </div>
-                <motion.div 
+                <motion.div
                   className="mt-4"
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
                   transition={{ delay: 0.8, type: "spring" }}
                 >
-                  <Badge 
+                  <Badge
                     variant={score >= 80 ? 'success' : score >= 60 ? 'warning' : 'error'}
                     size="lg"
                   >
                     {score >= 80 ? 'Excellent' : score >= 60 ? 'Good' : 'Needs Improvement'}
                   </Badge>
                 </motion.div>
-                
+
                 {avgScores && (
-                  <motion.div 
+                  <motion.div
                     className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-8 mx-auto max-w-2xl"
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -212,7 +212,7 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
             {strengths && strengths.length > 0 && (
-              <motion.div 
+              <motion.div
                 initial={{ opacity: 0, x: -20 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: 0.4 }}
@@ -225,8 +225,8 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
                 </h3>
                 <ul className="space-y-2">
                   {strengths.map((strength: string, index: number) => (
-                    <motion.li 
-                      key={index} 
+                    <motion.li
+                      key={index}
                       className="flex items-start p-3 bg-green-50 rounded-lg"
                       initial={{ opacity: 0, x: -10 }}
                       animate={{ opacity: 1, x: 0 }}
@@ -241,7 +241,7 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
             )}
 
             {weaknesses && weaknesses.length > 0 && (
-              <motion.div 
+              <motion.div
                 initial={{ opacity: 0, x: 20 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: 0.4 }}
@@ -254,8 +254,8 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
                 </h3>
                 <ul className="space-y-2">
                   {weaknesses.map((weakness: string, index: number) => (
-                    <motion.li 
-                      key={index} 
+                    <motion.li
+                      key={index}
                       className="flex items-start p-3 bg-orange-50 rounded-lg"
                       initial={{ opacity: 0, x: 10 }}
                       animate={{ opacity: 1, x: 0 }}
@@ -284,20 +284,20 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
             </CardHeader>
             <CardContent className="space-y-4">
               {evaluations.map((evaluation: InterviewEvaluation, index: number) => (
-                <motion.div 
-                  key={index} 
+                <motion.div
+                  key={index}
                   className="border border-gray-200 rounded-xl overflow-hidden"
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.7 + index * 0.1 }}
                 >
-                  <div 
+                  <div
                     className="p-4 bg-gray-50 cursor-pointer flex justify-between items-center"
                     onClick={() => setShowDetails(showDetails === index ? -1 : index)}
                   >
                     <div className="flex items-center gap-3">
                       <span className="font-semibold text-gray-900">Question {index + 1}</span>
-                      <Badge 
+                      <Badge
                         variant={evaluation.score >= 80 ? 'success' : evaluation.score >= 60 ? 'warning' : 'error'}
                       >
                         {evaluation.score}/100
@@ -312,7 +312,7 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
                   </div>
                   <AnimatePresence>
                     {showDetails === index && (
-                      <motion.div 
+                      <motion.div
                         initial={{ height: 0, opacity: 0 }}
                         animate={{ height: 'auto', opacity: 1 }}
                         exit={{ height: 0, opacity: 0 }}
@@ -356,14 +356,14 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-2 gap-4">
-              <motion.div 
+              <motion.div
                 className="p-4 bg-gray-50 rounded-xl text-center"
                 whileHover={{ scale: 1.02 }}
               >
                 <p className="text-3xl font-bold text-gray-900">{answers?.length || 0}</p>
                 <p className="text-sm text-gray-600 mt-1">Total Questions</p>
               </motion.div>
-              <motion.div 
+              <motion.div
                 className="p-4 bg-gray-50 rounded-xl text-center"
                 whileHover={{ scale: 1.02 }}
               >
@@ -377,14 +377,14 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
         </Card>
       </motion.div>
 
-      <motion.div 
+      <motion.div
         className="flex gap-4"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.9 }}
       >
-        <Button 
-          onClick={onReset} 
+        <Button
+          onClick={onReset}
           className="flex-1"
           size="lg"
         >

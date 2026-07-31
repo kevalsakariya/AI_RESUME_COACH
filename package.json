@@ -21,6 +21,7 @@
     "better-auth": "^1.6.19",
     "chromadb": "^3.4.3",
     "framer-motion": "^12.40.0",
+    "i": "^0.3.7",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "mammoth": "^1.12.0",

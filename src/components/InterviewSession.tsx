@@ -77,7 +77,7 @@ export default function InterviewSession({
     try {
       console.log('Generating first question with config:', config);
       console.log('Resume parsedContent:', resume.parsedContent);
-      
+
       const response = await fetch('/api/v1/interview/question', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -93,7 +93,7 @@ export default function InterviewSession({
 
       const data = await safeParseJson(response);
       console.log('Question API response:', data);
-      
+
       if (response.ok && data.question) {
         setMessages([
           {
@@ -199,9 +199,8 @@ export default function InterviewSession({
         const ev = evalData.evaluation;
         setEvaluations((prev) => [...prev, ev]);
 
-        const feedbackMsg = `📝 **Answer Evaluation (Score: ${ev.score}/100)**\n\n${ev.feedback}${
-          ev.improvedAnswer ? `\n\n💡 **How you should answer next time:**\n${ev.improvedAnswer}` : ''
-        }`;
+        const feedbackMsg = `📝 **Answer Evaluation (Score: ${ev.score}/100)**\n\n${ev.feedback}${ev.improvedAnswer ? `\n\n💡 **How you should answer next time:**\n${ev.improvedAnswer}` : ''
+          }`;
 
         setMessages((prev) => [
           ...prev,
@@ -399,7 +398,7 @@ export default function InterviewSession({
                 </div>
               </div>
               <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
-                <motion.div 
+                <motion.div
                   className="h-full bg-gradient-to-r from-blue-600 to-purple-600"
                   initial={{ width: 0 }}
                   animate={{ width: `${(questionCount / maxQuestions) * 100}%` }}
@@ -418,16 +417,14 @@ export default function InterviewSession({
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: index * 0.1 }}
-                  className={`flex ${
-                    message.role === 'interviewer' ? 'justify-start' : 'justify-end'
-                  }`}
+                  className={`flex ${message.role === 'interviewer' ? 'justify-start' : 'justify-end'
+                    }`}
                 >
                   <div
-                    className={`max-w-[70%] p-4 rounded-2xl ${
-                      message.role === 'interviewer'
+                    className={`max-w-[70%] p-4 rounded-2xl ${message.role === 'interviewer'
                         ? 'bg-white text-gray-900 shadow-sm border border-gray-100'
                         : 'bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-md'
-                    }`}
+                      }`}
                   >
                     <p className="text-sm leading-relaxed">{message.content}</p>
                   </div>
@@ -435,7 +432,7 @@ export default function InterviewSession({
               ))}
             </AnimatePresence>
             {isLoading && (
-              <motion.div 
+              <motion.div
                 className="flex justify-start"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -463,7 +460,7 @@ export default function InterviewSession({
 
           <AnimatePresence>
             {config.mode !== 'normal' && evaluations.length > 0 && (
-              <motion.div 
+              <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -20 }}
@@ -471,7 +468,7 @@ export default function InterviewSession({
               >
                 <div className="flex items-center justify-between mb-2">
                   <h4 className="font-semibold text-gray-900">Latest Evaluation</h4>
-                  <Badge 
+                  <Badge
                     variant={evaluations[evaluations.length - 1].score >= 80 ? 'success' : evaluations[evaluations.length - 1].score >= 60 ? 'warning' : 'error'}
                   >
                     {evaluations[evaluations.length - 1].score}/100
@@ -536,8 +533,8 @@ export default function InterviewSession({
               </Button>
             </motion.div>
             <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-              <Button 
-                onClick={handleAnswerSubmit} 
+              <Button
+                onClick={handleAnswerSubmit}
                 disabled={isLoading || !currentAnswer.trim()}
                 size="icon"
               >
