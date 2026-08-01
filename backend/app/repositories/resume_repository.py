@@ -133,6 +133,15 @@ class ResumeRepository:
         await self.session.flush()
         return resume
 
+    async def update_resume_text(self, resume_id: uuid.UUID, raw_text: str) -> Resume:
+        resume = await self.get_by_id(resume_id)
+        if not resume:
+            raise ValueError(f"Resume {resume_id} not found")
+        
+        resume.raw_text = raw_text
+        await self.session.flush()
+        return resume
+
     async def delete_resume(self, resume_id: uuid.UUID) -> bool:
         resume = await self.get_by_id(resume_id)
         if resume:

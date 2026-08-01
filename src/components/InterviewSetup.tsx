@@ -1,17 +1,35 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Badge } from './ui/badge';
+import { Select, SelectItem } from './ui/select';
 import { toast } from 'sonner';
-import { useUploadThing } from '@/lib/uploadthing';
+import { UploadButton } from '@/lib/uploadthing';
+import { authClient } from '@/lib/auth-client';
+import axios from 'axios';
+import { useResumeUpload } from '@/hooks/useResumeUpload';
+import { useResumeAnalysis } from '@/hooks/useResumeAnalysis';
+import { useResumes } from '@/hooks/useResumes';
+import { useQueryClient } from '@tanstack/react-query';
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
+
+type ResumeItem = {
+  id: string;
+  name: string;
+  url: string;
+  uploadedAt: string;
+};
 
 interface InterviewSetupProps {
   onResumeUploaded: (resume: Record<string, unknown>) => void;
   onStartInterview: (config: InterviewConfig) => void;
+  initialResumes?: ResumeItem[];
+  isLoadingResumes?: boolean;
 }
 
 export interface InterviewConfig {
@@ -74,7 +92,8 @@ const CATEGORIES = [
   'JavaScript/React/Node',
 ];
 
-export default function InterviewSetup({ onResumeUploaded, onStartInterview }: InterviewSetupProps) {
+export default function InterviewSetup({ onResumeUploaded, onStartInterview, initialResumes = [], isLoadingResumes = false }: InterviewSetupProps) {
+  console.log('[INTERVIEW SETUP] Component rendering');
   const [currentStep, setCurrentStep] = useState(1);
   const [jobRole, setJobRole] = useState('');
   const [experienceLevel, setExperienceLevel] = useState<'entry' | 'mid' | 'senior' | 'lead'>('mid');
@@ -83,15 +102,32 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
   const [companyName, setCompanyName] = useState('');
   const [uploadedUrl, setUploadedUrl] = useState<string>('');
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [resumeId, setResumeId] = useState<string>('');
   const [analyzing, setAnalyzing] = useState(false);
+  const [selectedExistingResume, setSelectedExistingResume] = useState<string>('');
+  const [isFromExisting, setIsFromExisting] = useState(false);
+  const { data: session } = authClient.useSession();
+  const queryClient = useQueryClient();
 
-  const handleAnalyze = async () => {
+  // Custom hooks for API calls
+  const { data: existingResumes = [], isLoading: isLoadingResumesFromHook, error: resumesError } = useResumes();
+  const resumeUpload = useResumeUpload();
+  const resumeAnalysis = useResumeAnalysis();
+
+  // Use initialResumes if provided, otherwise use hook data
+  // Use resumes from wrapper - no duplicate fetching
+  const resumes = initialResumes.length > 0 ? initialResumes : existingResumes;
+  const isLoading = isLoadingResumes || isLoadingResumesFromHook;
+
+  const handleAnalyze = useCallback(async (jobRoleParam?: string) => {
+    const roleToUse = jobRoleParam || jobRole;
+
     if (!uploadedUrl) {
       toast.error('Please upload a resume first', { id: 'resume-upload' });
       return;
     }
 
-    if (!jobRole) {
+    if (!roleToUse) {
       toast.error('Please select a job role', { id: 'resume-upload' });
       return;
     }
@@ -99,109 +135,123 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
     setAnalyzing(true);
     try {
       toast.loading('Analyzing resume...', { id: 'resume-upload' });
-      console.log('Starting analysis with:', { uploadedUrl, uploadedFileName, jobRole });
+      console.log('Starting analysis with:', { uploadedUrl, uploadedFileName, jobRole: roleToUse });
 
-      const response = await fetch('/api/v1/ai/ResumeReviewer', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          fileUrl: uploadedUrl,
-          fileName: uploadedFileName,
-          fileType: uploadedFileName.endsWith('.pdf') ? 'application/pdf' : 
-                   uploadedFileName.endsWith('.docx') ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' :
-                   uploadedFileName.endsWith('.doc') ? 'application/msword' : 'text/plain',
-          jobDescription: jobRole,
-        }),
+      const fileType = uploadedFileName.endsWith('.pdf') ? 'application/pdf' :
+                       uploadedFileName.endsWith('.docx') ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' :
+                       uploadedFileName.endsWith('.doc') ? 'application/msword' : 'text/plain';
+
+      const result = await resumeAnalysis.mutateAsync({
+        fileUrl: uploadedUrl,
+        fileName: uploadedFileName,
+        fileType,
+        jobDescription: roleToUse,
       });
 
-      console.log('Response status:', response.status);
-      const data = await response.json();
-      console.log('Response data:', data);
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Analysis failed');
-      }
+      console.log('Response data:', result);
 
       toast.success('Resume analyzed successfully!', { id: 'resume-upload' });
-      onResumeUploaded(data);
+      onResumeUploaded(result);
     } catch (error) {
       console.error('Error analyzing resume:', error);
       toast.error('Failed to analyze resume. Please try again.', { id: 'resume-upload' });
     } finally {
       setAnalyzing(false);
     }
-  };
+  }, [uploadedUrl, uploadedFileName, jobRole, onResumeUploaded, resumeAnalysis]);
 
-  const [localUploading, setLocalUploading] = useState(false);
+  const handleUploadComplete = useCallback(async (res: any[]) => {
+    if (res && res.length > 0) {
+      const uploadedFile = res[0];
+      setUploadedUrl(uploadedFile.url);
+      setUploadedFileName(uploadedFile.name);
+      setSelectedExistingResume('');
+      setIsFromExisting(false);
+      toast.success('Resume uploaded successfully!', { id: 'resume-upload' });
 
-  const { startUpload, isUploading } = useUploadThing('pdfUploader', {
-    onClientUploadComplete: async (res) => {
-      if (res && res[0]) {
-        setUploadedUrl(res[0].ufsUrl);
-        setUploadedFileName(res[0].name);
-        toast.success('Resume uploaded successfully!', { id: 'resume-upload' });
-        
-        if (jobRole) {
-          await handleAnalyze();
+      try {
+        const result = await resumeUpload.mutateAsync({
+          fileUrl: uploadedFile.url,
+          fileName: uploadedFile.name,
+          fileSize: uploadedFile.size,
+        });
+
+        if (result) {
+          setResumeId(result.resume.id);
+          onResumeUploaded(result as unknown as Record<string, unknown>);
         }
+      } catch (error) {
+        console.error('Failed to process resume:', error);
       }
-    },
-    onUploadError: (error) => {
-      toast.error(`Upload failed: ${error.message}`, { id: 'resume-upload' });
-    },
-  });
+    }
+  }, [resumeUpload, onResumeUploaded]);
 
-  const isUploadingState = isUploading || localUploading;
+  const handleDirectUpload = useCallback(async (file: File) => {
+    if (!session?.user) {
+      toast.error('Please login to move forward', { id: 'resume-upload' });
+      return;
+    }
 
-  const handleFileUpload = async (file: File) => {
-    setLocalUploading(true);
     toast.loading('Uploading resume...', { id: 'resume-upload' });
     try {
       const formData = new FormData();
       formData.append('file', file);
 
-      const response = await fetch('/api/v1/resume/upload', {
-        method: 'POST',
+      const response = await axios.post('/api/v1/resume/upload', formData, {
+        withCredentials: true,
         headers: {
-          'x-user-id': 'user-default',
+          'Content-Type': 'multipart/form-data',
         },
-        body: formData,
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        const filename = file.name;
-        const fileUrl = data.resume?.fileUrl || URL.createObjectURL(file);
-        setUploadedUrl(fileUrl);
-        setUploadedFileName(filename);
-        toast.success('Resume uploaded successfully!', { id: 'resume-upload' });
-        onResumeUploaded(data);
-        if (jobRole) {
-          await handleAnalyze();
-        }
-      } else {
-        startUpload([file]);
-      }
-    } catch (err) {
-      console.warn('Backend file upload fallback to UploadThing:', err);
-      startUpload([file]);
-    } finally {
-      setLocalUploading(false);
-    }
-  };
+      const fileUrl = response.data.resume?.fileUrl || URL.createObjectURL(file);
+      setUploadedUrl(fileUrl);
+      setUploadedFileName(file.name);
+      setResumeId(response.data.resume.id);
+      setSelectedExistingResume('');
+      setIsFromExisting(false);
+      toast.success('Resume uploaded successfully!', { id: 'resume-upload' });
+      onResumeUploaded(response.data);
 
-  const toggleCategory = (category: string) => {
+      // Invalidate and refetch resumes query to update list everywhere
+      queryClient.invalidateQueries({ queryKey: ['resumes'] });
+    } catch (error) {
+      console.error('Upload failed:', error);
+      toast.error('Upload failed. Please try again.', { id: 'resume-upload' });
+    }
+  }, [session, onResumeUploaded, queryClient]);
+
+  const handleExistingResumeSelect = useCallback((resumeId: string) => {
+    if (resumeId === '') {
+      setSelectedExistingResume('');
+      setUploadedUrl('');
+      setUploadedFileName('');
+      setResumeId('');
+      setIsFromExisting(false);
+      return;
+    }
+    const selectedResume = resumes.find((r: ResumeItem) => r.id === resumeId);
+    if (selectedResume) {
+      setSelectedExistingResume(resumeId);
+      setUploadedUrl(selectedResume.url);
+      setUploadedFileName(selectedResume.name);
+      setResumeId(resumeId);
+      setIsFromExisting(true);
+      // Notify parent component about the selected resume
+      onResumeUploaded({ resume: selectedResume });
+    }
+  }, [resumes, onResumeUploaded]);
+
+  const toggleCategory = useCallback((category: string) => {
     setSelectedCategories((prev) =>
       prev.includes(category)
         ? prev.filter((c) => c !== category)
         : [...prev, category]
     );
-  };
+  }, []);
 
-  const handleStartInterview = () => {
-    if (!jobRole || !uploadedUrl) {
+  const handleStartInterview = useCallback(() => {
+    if (!jobRole || (!uploadedUrl && !selectedExistingResume)) {
       alert('Please upload a resume and select a job role');
       return;
     }
@@ -215,24 +265,28 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
     };
 
     onStartInterview(config);
-  };
+  }, [jobRole, uploadedUrl, selectedExistingResume, experienceLevel, mode, selectedCategories, companyName, onStartInterview]);
 
-  const handleNextStep = async () => {
-    if (currentStep === 1 && !uploadedUrl) {
-      alert('Please upload a resume first');
-      return;
+  const handleNextStep = useCallback(async () => {
+    if (currentStep === 1) {
+      // Validation: Must select either existing resume OR upload new one
+      if (!selectedExistingResume && !uploadedUrl) {
+        toast.error('Please select an existing resume or upload a new one');
+        return;
+      }
+
+      // Only analyze if a new resume was uploaded (not from existing selection)
+      if (uploadedUrl && !isFromExisting && jobRole) {
+        await handleAnalyze();
+      }
     }
-    
-    if (currentStep === 1 && uploadedUrl && jobRole) {
-      await handleAnalyze();
-    }
-    
+
     setCurrentStep(currentStep + 1);
-  };
+  }, [currentStep, selectedExistingResume, uploadedUrl, isFromExisting, jobRole, handleAnalyze]);
 
-  const handleBackStep = () => {
+  const handleBackStep = useCallback(() => {
     setCurrentStep(currentStep - 1);
-  };
+  }, []);
 
   return (
     <motion.div
@@ -241,21 +295,6 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4 }}
     >
-      {/* Header with Logo and Navigation - Glass morphism */}
-      <div className="bg-white/80 backdrop-blur-md border border-gray-200 rounded-2xl p-4 sm:p-6 shadow-sm">
-        <div className="flex justify-between items-center">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-gradient-to-br from-blue-600 to-purple-600 flex items-center justify-center">
-              <span className="text-white text-lg sm:text-xl font-bold">AI</span>
-            </div>
-            <span className="text-lg sm:text-xl font-bold text-gray-900">Interview Coach</span>
-          </div>
-          <div className="flex gap-2 sm:gap-3">
-            <Button variant="ghost" size="default" className="min-h-[44px] text-sm sm:text-base">Dashboard</Button>
-            <Button variant="ghost" size="default" className="min-h-[44px] text-sm sm:text-base">Profile</Button>
-          </div>
-        </div>
-      </div>
 
       {/* Progress Indicator - Exact spacing per specs */}
       <motion.div
@@ -288,56 +327,93 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
         <Card variant="elevated" className="rounded-2xl">
           <CardHeader className="p-6 sm:p-8">
             <CardTitle className="text-xl sm:text-2xl">Step 1 of 3: Upload Resume</CardTitle>
-            <CardDescription>Upload your resume to get started</CardDescription>
+            <CardDescription>Select an existing resume or upload a new one</CardDescription>
           </CardHeader>
           <CardContent>
             <motion.div 
-              className="space-y-4"
+              className="space-y-6"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ delay: 0.2 }}
             >
-              <motion.div
-                className={`border-2 border-dashed rounded-xl p-8 sm:p-12 text-center transition-all cursor-pointer ${
-                  isUploadingState 
-                    ? 'border-blue-400 bg-blue-50' 
-                    : 'border-gray-300 hover:border-blue-400 hover:bg-blue-50'
-                }`}
-                whileHover={!isUploadingState ? { scale: 1.02 } : {}}
-                whileTap={!isUploadingState ? { scale: 0.98 } : {}}
-                onClick={() => {
-                  if (!isUploadingState) {
-                    const input = document.createElement('input');
-                    input.type = 'file';
-                    input.accept = '.pdf,.doc,.docx,.txt';
-                    input.onchange = (e) => {
-                      const file = (e.target as HTMLInputElement).files?.[0];
-                      if (file) {
-                        handleFileUpload(file);
-                      }
-                    };
-                    input.click();
-                  }
-                }}
-              >
-                <div className="mt-4">
-                  {isUploadingState ? (
-                    <div className="w-16 h-16 sm:w-20 sm:h-20 mx-auto mb-4 bg-blue-100 rounded-full flex items-center justify-center">
-                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-                    </div>
-                  ) : (
-                    <div className="w-16 h-16 sm:w-20 sm:h-20 mx-auto mb-4 bg-blue-100 rounded-full flex items-center justify-center">
-                      <span className="text-3xl sm:text-4xl">📄</span>
-                    </div>
-                  )}
-                  <p className="text-base sm:text-lg font-medium text-gray-700">
-                    {isUploadingState ? 'Processing resume...' : 'Drop your resume here or click to upload'}
-                  </p>
-                  <p className="text-sm text-gray-500 mt-1">PDF, DOC, DOCX, or TXT up to 10MB</p>
+              {/* Existing Resume Dropdown */}
+              {isLoading ? (
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-gray-700">Select Existing Resume</label>
+                  <div className="w-full h-12 px-4 flex items-center justify-between rounded-xl border-2 border-gray-200 bg-gray-100 animate-pulse">
+                    <div className="h-4 w-32 bg-gray-200 rounded"></div>
+                    <div className="w-4 h-4 bg-gray-200 rounded"></div>
+                  </div>
                 </div>
-              </motion.div>
+              ) : (
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-gray-700">Select Existing Resume</label>
+                  <Select
+                    value={selectedExistingResume}
+                    onValueChange={handleExistingResumeSelect}
+                    placeholder="-- Select a resume --"
+                    disabled={!!uploadedUrl && !isFromExisting}
+                  >
+                    <SelectItem value="">-- Select a resume --</SelectItem>
+                    {resumes.map((resume: ResumeItem) => (
+                      <SelectItem key={resume.id} value={resume.id}>
+                        {resume.name} (Uploaded: {new Date(resume.uploadedAt).toLocaleDateString()})
+                      </SelectItem>
+                    ))}
+                  </Select>
+                  {resumes.length === 0 && !resumesError && (
+                    <p className="text-xs text-gray-500 mt-1">No existing resumes found</p>
+                  )}
+                </div>
+              )}
+
+              {/* Divider */}
+              <div className="relative">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-gray-300"></div>
+                </div>
+                <div className="relative flex justify-center text-sm">
+                  <span className="px-2 bg-white text-gray-500">OR</span>
+                </div>
+              </div>
+
+              {/* New Upload Section */}
+              <div className={`space-y-4 ${selectedExistingResume ? 'opacity-50 pointer-events-none' : ''}`}>
+                <div className="w-full">
+                  <div className="border-2 border-dashed border-blue-300 rounded-xl p-8 text-center bg-gradient-to-br from-blue-50 to-indigo-50 hover:border-blue-500 hover:from-blue-100 hover:to-indigo-100 transition-all cursor-pointer"
+                    onClick={() => {
+                      const input = document.createElement('input');
+                      input.type = 'file';
+                      input.accept = '.pdf,.doc,.docx,.txt';
+                      input.onchange = (e) => {
+                        const file = (e.target as HTMLInputElement).files?.[0];
+                        if (file) {
+                          handleDirectUpload(file);
+                        }
+                      };
+                      input.click();
+                    }}
+                  >
+                    <div className="w-16 h-16 mx-auto mb-4 bg-gradient-to-br from-blue-600 to-purple-600 rounded-full flex items-center justify-center shadow-lg">
+                      <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                      </svg>
+                    </div>
+                    <p className="text-lg font-semibold text-gray-800 mb-2">Upload Resume</p>
+                    <p className="text-sm text-gray-600 mb-4">PDF, DOCX, TXT files up to 10MB</p>
+                    <UploadButton
+                      endpoint="resumeUploader"
+                      onClientUploadComplete={handleUploadComplete}
+                      onUploadError={(error: Error) => {
+                        toast.error(error.message, { id: 'resume-upload' });
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+              
               <AnimatePresence>
-                {uploadedUrl && (
+                {(uploadedUrl || selectedExistingResume) && (
                   <motion.div 
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -347,12 +423,15 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
                     <div className="flex items-center gap-2 p-4 bg-green-50 rounded-xl border border-green-200">
                       <Badge variant="success">✓</Badge>
                       <span className="text-sm text-green-700 font-medium">
-                        Resume uploaded: {uploadedFileName}
+                        {selectedExistingResume 
+                          ? `Selected: ${existingResumes.find((r: ResumeItem) => r.id === selectedExistingResume)?.name}`
+                          : `Resume uploaded: ${uploadedFileName}`
+                        }
                       </span>
                     </div>
                     {jobRole && (
                       <Button
-                        onClick={handleAnalyze}
+                        onClick={() => handleAnalyze()}
                         disabled={analyzing}
                         className="w-full"
                         size="lg"
@@ -382,25 +461,23 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
             transition={{ delay: 0.3 }}
           >
             <label className="block text-sm font-medium mb-2 text-gray-700">Job Role</label>
-            <motion.select
+            <Select
               value={jobRole}
-              onChange={async (e) => {
-                setJobRole(e.target.value);
+              onValueChange={async (value) => {
+                setJobRole(value);
                 // Automatically trigger analysis if resume is already uploaded
-                if (uploadedUrl && e.target.value) {
-                  await handleAnalyze();
+                if (uploadedUrl && value) {
+                  await handleAnalyze(value);
                 }
               }}
-              className="w-full h-12 rounded-xl border border-gray-200 bg-white px-4 text-sm text-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500 outline-none transition-all"
-              whileFocus={{ scale: 1.01 }}
+              placeholder="Select a role"
             >
-              <option value="">Select a role</option>
               {JOB_ROLES.map((role) => (
-                <option key={role} value={role}>
+                <SelectItem key={role} value={role}>
                   {role}
-                </option>
+                </SelectItem>
               ))}
-            </motion.select>
+            </Select>
           </motion.div>
 
           <motion.div 
@@ -503,7 +580,7 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
             <Button
               onClick={handleStartInterview}
               className="w-full"
-              disabled={!jobRole || !uploadedUrl}
+              disabled={!jobRole || (!uploadedUrl && !selectedExistingResume)}
               size="lg"
             >
               Start Interview →
@@ -531,7 +608,7 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
         {currentStep === 1 && (
           <Button
             onClick={handleNextStep}
-            disabled={!uploadedUrl}
+            disabled={!selectedExistingResume && !uploadedUrl}
             size="lg"
             className="min-h-[48px]"
           >
@@ -541,7 +618,7 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview }: I
         {currentStep === 2 && (
           <Button
             onClick={handleStartInterview}
-            disabled={!uploadedUrl}
+            disabled={!jobRole || (!uploadedUrl && !selectedExistingResume)}
             size="lg"
             className="min-h-[48px]"
           >

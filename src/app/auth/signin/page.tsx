@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,40 +17,53 @@ import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 
 export default function SignInPage() {
+  const router = useRouter();
   const [formData, setFormData] = useState({
     email: "",
     password: "",
   });
-  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError("");
+    console.log('[SIGNIN PAGE] Form submitted', { email: formData.email });
     setLoading(true);
 
     try {
+      console.log('[SIGNIN PAGE] Calling authClient.signIn.email');
       const { error } = await authClient.signIn.email({
         email: formData.email,
         password: formData.password,
         rememberMe,
         callbackURL: '/',
       });
+      
+      console.log('[SIGNIN PAGE] Auth response received', { hasError: !!error, errorMessage: error?.message });
+      
       if (error) {
+        console.log('[SIGNIN PAGE] Showing error toast', error.message);
         toast.error(error.message || 'Sign in failed');
-        setError(error.message || 'Sign in failed');
         return;
       }
+      
+      console.log('[SIGNIN PAGE] Login successful, showing success toast');
+      console.log('[SIGNIN PAGE] Current cookies:', document.cookie);
       toast.success('Signed in successfully');
-      window.location.href = '/';
+      
+      // Wait a moment for cookies to be set before redirecting
+      setTimeout(() => {
+        console.log('[SIGNIN PAGE] Cookies after delay:', document.cookie);
+        router.push('/');
+      }, 500);
     } catch (err) {
+      console.log('[SIGNIN PAGE] Exception caught', err);
       const errorMessage =
         err instanceof Error ? err.message : "Sign in failed";
       toast.error(errorMessage);
-      setError(errorMessage);
     } finally {
+      console.log('[SIGNIN PAGE] Setting loading to false');
       setLoading(false);
     }
   };
@@ -135,16 +149,6 @@ export default function SignInPage() {
           </CardHeader>
           <CardContent className="space-y-6">
             <form onSubmit={handleSubmit} className="space-y-5">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl"
-                >
-                  {error}
-                </motion.div>
-              )}
-
               <div className="space-y-4">
                 <div className="space-y-2">
                   <label

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -9,6 +9,9 @@ import { Badge } from './ui/badge';
 import { InterviewConfig } from './InterviewSetup';
 import type { InterviewResultsData } from './InterviewResults';
 import { voiceRecognition } from '@/lib/voice-recognition';
+import { useInterviewQuestion } from '@/hooks/useInterviewQuestion';
+import { useInterviewEvaluation } from '@/hooks/useInterviewEvaluation';
+import { useInterviewCompletion } from '@/hooks/useInterviewCompletion';
 
 interface Message {
   role: 'interviewer' | 'candidate';
@@ -51,26 +54,24 @@ export default function InterviewSession({
   const [elapsedTime, setElapsedTime] = useState(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const maxQuestions = config.mode === 'normal' ? 5 : config.mode === 'smart' ? 7 : 10;
+  // Custom hooks for API calls
+  const interviewQuestion = useInterviewQuestion();
+  const interviewEvaluation = useInterviewEvaluation();
+  const interviewCompletion = useInterviewCompletion();
 
-  const formatTime = (seconds: number) => {
+  const maxQuestions = useMemo(() => {
+    return config.mode === 'normal' ? 5 : config.mode === 'smart' ? 7 : 100;
+  }, [config.mode]);
+
+  const formatTime = useCallback((seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
+  }, []);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
-
-  const safeParseJson = async (response: Response) => {
-    const text = await response.text();
-    try {
-      return JSON.parse(text);
-    } catch {
-      return { detail: text.length > 200 ? text.substring(0, 200) + '...' : text };
-    }
-  };
 
   const generateFirstQuestion = useCallback(async () => {
     setIsLoading(true);
@@ -78,23 +79,18 @@ export default function InterviewSession({
       console.log('Generating first question with config:', config);
       console.log('Resume parsedContent:', resume.parsedContent);
 
-      const response = await fetch('/api/v1/interview/question', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          resume: resume.parsedContent,
-          jobRole: config.jobRole,
-          experienceLevel: config.experienceLevel,
-          category: config.categories[0],
-          previousQuestions: [],
-          companyName: config.companyName,
-        }),
+      const data = await interviewQuestion.mutateAsync({
+        jobRole: config.jobRole,
+        experienceLevel: config.experienceLevel,
+        mode: config.mode,
+        category: config.categories[0] || 'Technical',
+        resumeContent: resume.parsedContent,
+        companyName: config.companyName,
       });
 
-      const data = await safeParseJson(response);
       console.log('Question API response:', data);
 
-      if (response.ok && data.question) {
+      if (data.question) {
         setMessages([
           {
             role: 'interviewer',
@@ -125,7 +121,7 @@ export default function InterviewSession({
     } finally {
       setIsLoading(false);
     }
-  }, [config.categories, config.companyName, config.experienceLevel, config.jobRole, resume.parsedContent]);
+  }, [config.categories, config.companyName, config.experienceLevel, config.jobRole, resume.parsedContent, interviewQuestion]);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -151,7 +147,7 @@ export default function InterviewSession({
     };
   }, [isPaused, isComplete]);
 
-  const handleVoiceInput = async () => {
+  const handleVoiceInput = useCallback(async () => {
     if (!voiceRecognition.isSupported()) {
       alert('Voice recognition is not supported in your browser');
       return;
@@ -166,9 +162,9 @@ export default function InterviewSession({
     } finally {
       setIsListening(false);
     }
-  };
+  }, []);
 
-  const completeInterview = async (
+  const completeInterview = useCallback(async (
     overrideAnswers?: Array<{ question: string; answer: string }>,
     overrideEvaluations?: Evaluation[]
   ) => {
@@ -183,28 +179,23 @@ export default function InterviewSession({
 
       const evaluationsList = overrideEvaluations || evaluations;
 
-      const response = await fetch('/api/v1/interview/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          resume: resume.parsedContent,
-          mode: config.mode,
-          answers: answersList,
-          evaluations: evaluationsList,
-        }),
+      const response = await interviewCompletion.mutateAsync({
+        resume: resume.parsedContent,
+        mode: config.mode,
+        answers: answersList,
+        evaluations: evaluationsList,
       });
 
-      const data = await safeParseJson(response);
-      if (response.ok && data.results) {
+      if (response.results) {
         setIsComplete(true);
-        onComplete(data.results);
+        onComplete(response.results);
       }
     } catch (error) {
       console.error('Error completing interview:', error);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [messages, evaluations, resume.parsedContent, config.mode, onComplete, interviewCompletion]);
 
   const handleAnswerSubmit = async () => {
     if (!currentAnswer.trim() || isLoading) return;
@@ -229,19 +220,14 @@ export default function InterviewSession({
       );
       const lastQuestionText = interviewerQuestions[interviewerQuestions.length - 1]?.content || 'Interview Question';
 
-      const evalResponse = await fetch('/api/v1/interview/evaluate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: lastQuestionText,
-          answer: candidateAns,
-          resume: resume.parsedContent,
-        }),
+      const evalResponse = await interviewEvaluation.mutateAsync({
+        question: lastQuestionText,
+        answer: candidateAns,
+        resume: resume.parsedContent,
       });
 
-      const evalData = await safeParseJson(evalResponse);
-      if (evalResponse.ok && evalData.evaluation) {
-        const ev = evalData.evaluation;
+      if (evalResponse.evaluation) {
+        const ev = evalResponse.evaluation;
         updatedEvaluations = [...evaluations, ev];
         setEvaluations(updatedEvaluations);
 
@@ -289,27 +275,23 @@ export default function InterviewSession({
         const nextCategory = config.categories[newCount % config.categories.length];
         const previousQuestions = interviewerMsgs.map((m) => m.content);
 
-        const response = await fetch('/api/v1/interview/question', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            resume: resume.parsedContent,
-            jobRole: config.jobRole,
-            experienceLevel: config.experienceLevel,
-            category: nextCategory,
-            previousQuestions,
-            companyName: config.companyName,
-            lastAnswer: candidateAns,
-          }),
+        const response = await interviewQuestion.mutateAsync({
+          resume: resume.parsedContent,
+          jobRole: config.jobRole,
+          experienceLevel: config.experienceLevel,
+          mode: config.mode,
+          category: nextCategory,
+          previousQuestions,
+          companyName: config.companyName,
+          lastAnswer: candidateAns,
         });
 
-        const data = await safeParseJson(response);
-        if (response.ok && data.question) {
+        if (response.question) {
           setMessages((prev) => [
             ...prev,
             {
               role: 'interviewer',
-              content: data.question,
+              content: response.question,
               timestamp: new Date(),
             },
           ]);

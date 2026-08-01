@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
+import axios from 'axios';
 
 interface Interview {
   _id: string;
@@ -23,13 +24,12 @@ export default function AnalyticsDashboard() {
 
   const fetchInterviews = useCallback(async () => {
     try {
-      const response = await fetch('/api/v1/interview/interviews');
-      const data = await response.json();
-      if (response.ok) {
-        setInterviews(data.interviews);
-      }
+      const response = await axios.get('/api/v1/interview/interviews', {
+        withCredentials: true,
+      });
+      setInterviews(response.data.interviews);
     } catch (error) {
-      console.error('Error fetching interviews:', error);
+      console.error('Failed to fetch interviews:', error);
     } finally {
       setLoading(false);
     }

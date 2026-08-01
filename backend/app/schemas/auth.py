@@ -23,6 +23,9 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+    user_id: str | None = None
+    user_email: str | None = None
+    user_name: str | None = None
 
 
 class UserResponse(BaseModel):

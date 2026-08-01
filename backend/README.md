@@ -57,6 +57,43 @@ Swagger API Documentation will be live at `http://localhost:8000/docs`.
 
 ---
 
+## 🐳 Docker Deployment
+
+### Option 1: Using Docker Compose (Recommended)
+```bash
+cd backend
+# Copy .env.example to .env and configure your environment variables
+cp .env.example .env
+# Build and start the container
+docker-compose up --build
+```
+
+### Option 2: Using Docker directly
+```bash
+cd backend
+# Build the Docker image
+docker build -t ai-resume-coach-backend .
+# Run the container with environment variables
+docker run -p 8000:8000 --env-file .env ai-resume-coach-backend
+```
+
+### Docker vs Local Setup
+Both Docker and local setups produce identical behavior:
+- **Same FastAPI application** with identical API endpoints
+- **Same database connections** to PostgreSQL
+- **Same configuration** via environment variables
+- **Same health check** at `/health` endpoint
+- **Same API documentation** at `/docs`
+
+### Docker Benefits
+- **No local Python environment setup** - all dependencies are pre-installed
+- **Consistent environment** across different machines
+- **Easy deployment** to cloud platforms (Render, AWS, etc.)
+- **Isolated dependencies** - no conflicts with local Python packages
+- **Health monitoring** - built-in health checks
+
+---
+
 ## ⚡ Google Colab Inference Setup
 
 To run the stateless AI inference engine in Google Colab:

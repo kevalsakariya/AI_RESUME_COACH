@@ -16,7 +16,6 @@ export default function SignUpPage() {
     password: '',
     confirmPassword: '',
   });
-  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -58,17 +57,14 @@ export default function SignUpPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
 
     if (formData.password !== formData.confirmPassword) {
       toast.error('Passwords do not match');
-      setError('Passwords do not match');
       return;
     }
 
     if (!agreeTerms) {
       toast.error('Please agree to the terms and conditions');
-      setError('Please agree to the terms and conditions');
       return;
     }
 
@@ -84,7 +80,6 @@ export default function SignUpPage() {
       if (error) {
         const message = error.message || 'Registration failed';
         toast.error(message);
-        setError(message);
         return;
       }
 
@@ -93,7 +88,6 @@ export default function SignUpPage() {
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Registration failed';
       toast.error(errorMessage);
-      setError(errorMessage);
     } finally {
       setLoading(false);
     }
@@ -170,16 +164,6 @@ export default function SignUpPage() {
           </CardHeader>
           <CardContent className="space-y-6">
             <form onSubmit={handleSubmit} className="space-y-5">
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl"
-                >
-                  {error}
-                </motion.div>
-              )}
-
               <div className="space-y-4">
                 <div className="space-y-2">
                   <label htmlFor="name" className="block text-sm font-semibold text-gray-700">
