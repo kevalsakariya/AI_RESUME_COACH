@@ -123,12 +123,13 @@ export default function InterviewSession({
     }
   }, [config.categories, config.companyName, config.experienceLevel, config.jobRole, resume.parsedContent, interviewQuestion]);
 
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      generateFirstQuestion();
-    }, 0);
+  const hasInitializedRef = useRef(false);
 
-    return () => window.clearTimeout(timeoutId);
+  useEffect(() => {
+    if (!hasInitializedRef.current) {
+      hasInitializedRef.current = true;
+      generateFirstQuestion();
+    }
   }, [generateFirstQuestion]);
 
   useEffect(() => {
@@ -231,9 +232,8 @@ export default function InterviewSession({
         updatedEvaluations = [...evaluations, ev];
         setEvaluations(updatedEvaluations);
 
-        const feedbackMsg = `📝 **Feedback on Your Answer (Score: ${ev.score}/100)**\n\n${ev.feedback}${
-          ev.improvedAnswer ? `\n\n💡 **Actual Ideal Answer (How you should answer if an interviewer asks this question):**\n${ev.improvedAnswer}` : ''
-        }`;
+        const feedbackMsg = `📝 **Feedback on Your Answer (Score: ${ev.score}/100)**\n\n${ev.feedback}${ev.improvedAnswer ? `\n\n💡 **Actual Ideal Answer (How you should answer if an interviewer asks this question):**\n${ev.improvedAnswer}` : ''
+          }`;
 
         updatedMessages.push({
           role: 'interviewer',
@@ -437,8 +437,8 @@ export default function InterviewSession({
                 >
                   <div
                     className={`max-w-[70%] p-4 rounded-2xl ${message.role === 'interviewer'
-                        ? 'bg-white text-gray-900 shadow-sm border border-gray-100'
-                        : 'bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-md'
+                      ? 'bg-white text-gray-900 shadow-sm border border-gray-100'
+                      : 'bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-md'
                       }`}
                   >
                     <p className="text-sm leading-relaxed">{message.content}</p>

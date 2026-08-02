@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { Toaster } from "sonner";
+import { CustomToaster } from "@/components/CustomToaster";
 import { QueryProvider } from "@/components/QueryProvider";
 
 export const metadata: Metadata = {
@@ -22,7 +22,7 @@ export default function RootLayout({
         <QueryProvider>
           {children}
         </QueryProvider>
-        <Toaster position="top-right" richColors />
+        <CustomToaster />
       </body>
     </html>
   );

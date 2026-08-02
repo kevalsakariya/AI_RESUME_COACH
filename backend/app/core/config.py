@@ -1,5 +1,5 @@
 import os
-from typing import List, Union
+from typing import Any, List, Union
 from pydantic import AnyHttpUrl, validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -27,7 +27,20 @@ class Settings(BaseSettings):
 
     # Rate Limiting & Uploads
     MAX_UPLOAD_SIZE_MB: int = 10
-    ALLOWED_EXTENSIONS: List[str] = [".pdf", ".docx"]
+    ALLOWED_EXTENSIONS: Union[List[str], str] = [".pdf", ".docx"]
+
+    @validator("ALLOWED_EXTENSIONS", pre=True)
+    def parse_allowed_extensions(cls, v: Any) -> List[str]:
+        if isinstance(v, str):
+            v_trimmed = v.strip()
+            if v_trimmed.startswith("[") and v_trimmed.endswith("]"):
+                import json
+                try:
+                    return json.loads(v_trimmed)
+                except Exception:
+                    pass
+            return [ext.strip() for ext in v_trimmed.split(",") if ext.strip()]
+        return v
 
     model_config = SettingsConfigDict(
         env_file=".env",

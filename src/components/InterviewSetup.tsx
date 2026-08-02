@@ -404,8 +404,15 @@ export default function InterviewSetup({ onResumeUploaded, onStartInterview, ini
                     <UploadButton
                       endpoint="resumeUploader"
                       onClientUploadComplete={handleUploadComplete}
-                      onUploadError={(error: Error) => {
-                        toast.error(error.message, { id: 'resume-upload' });
+                      onUploadError={(error: any) => {
+                        const msg = typeof error === 'string'
+                          ? error
+                          : (typeof error?.message === 'string'
+                            ? error.message
+                            : (typeof error?.message === 'object' && error?.message?.message
+                              ? String(error.message.message)
+                              : (error?.code && error?.message ? `${error.code}: ${error.message}` : 'Upload failed')));
+                        toast.error(msg, { id: 'resume-upload' });
                       }}
                     />
                   </div>

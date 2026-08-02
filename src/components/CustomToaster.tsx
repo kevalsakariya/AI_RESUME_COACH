@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { toast, Toaster as SonnerToaster } from "sonner";
 
 function sanitize(val: any): any {
@@ -39,9 +39,10 @@ function sanitizeArgs(args: any[]): any[] {
   return args.map((arg) => sanitize(arg));
 }
 
-// Monkey-patch sonner's toast methods once on client side so objects are never rendered as React children
-if (typeof window !== "undefined") {
-  const methods = ["error", "success", "info", "warning", "message", "loading"] as const;
+function patchSonnerToast() {
+  if (typeof window === "undefined") return;
+
+  const methods = ["error", "success", "info", "warning", "message", "loading", "custom"] as const;
 
   methods.forEach((method) => {
     const original = (toast as any)[method];
@@ -55,6 +56,12 @@ if (typeof window !== "undefined") {
   });
 }
 
+patchSonnerToast();
+
 export function CustomToaster() {
+  useEffect(() => {
+    patchSonnerToast();
+  }, []);
+
   return <SonnerToaster position="top-right" richColors />;
 }
