@@ -376,7 +376,7 @@ export default function InterviewSession({
     >
       {/* Header with Exit, Pause, Settings - Glass morphism */}
       <div className="bg-white/80 backdrop-blur-md border border-gray-200 rounded-2xl p-4 sm:p-6 shadow-sm h-16 sm:h-auto flex items-center justify-between">
-        <Button variant="ghost" onClick={() => window.location.href = '/dashboard'} className="min-h-[44px]">
+        <Button variant="ghost" onClick={() => window.location.href = '/'} className="min-h-[44px]">
           ← Exit
         </Button>
         <h1 className="text-lg sm:text-2xl font-bold text-gray-900">Interview Session</h1>
