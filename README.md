@@ -7,9 +7,9 @@ An AI-powered interview preparation platform that creates personalized interview
 ### Core Features
 - **Resume Upload & Parsing**: Upload PDF resumes and automatically extract skills, experience, education, projects, achievements, and certificates
 - **Three Interview Modes**:
-  - **Normal Mode**: Resume-based questions and answers with role-specific preparation
-  - **Smart Mode**: Adaptive interviewer with real-time answer evaluation and feedback
-  - **Ultra-Pro Mode**: Comprehensive analysis with strengths/weaknesses and detailed scoring
+  - **Normal Mode**: 5 resume-based questions and answers with role-specific preparation
+  - **Smart Mode**: 7 adaptive questions with real-time answer evaluation and feedback
+  - **Ultra-Pro Mode**: 100 comprehensive questions with strengths/weaknesses and detailed scoring
 - **Multiple Interview Categories**: HR, Technical, Projects, Achievements, Certificates, DSA, LLD, HLD, DevOps, Database, JavaScript/React/Node
 - **Voice Interview Support**: Use voice recognition to answer questions hands-free
 - **Company-Specific Interviews**: Tailor questions to specific company cultures and interview styles

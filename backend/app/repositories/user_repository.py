@@ -18,8 +18,11 @@ class UserRepository:
         result = await self.session.execute(select(User).where(User.email == email))
         return result.scalar_one_or_none()
 
-    async def create_user(self, email: str, hashed_password: str, full_name: str) -> User:
-        user = User(email=email, hashed_password=hashed_password, full_name=full_name)
+    async def create_user(self, email: str, hashed_password: str, full_name: str, id: Optional[uuid.UUID] = None) -> User:
+        if id:
+            user = User(id=id, email=email, hashed_password=hashed_password, full_name=full_name)
+        else:
+            user = User(email=email, hashed_password=hashed_password, full_name=full_name)
         self.session.add(user)
         await self.session.flush()
         return user

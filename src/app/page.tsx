@@ -1,13 +1,40 @@
 'use client';
 
-import React, { useState } from 'react';
-import InterviewSetup, { InterviewConfig } from '@/components/InterviewSetup';
-import InterviewSession from '@/components/InterviewSession';
-import InterviewResults from '@/components/InterviewResults';
+import React, { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import type { InterviewResultsData } from '@/components/InterviewResults';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import { authClient } from '@/lib/auth-client';
+import type { InterviewConfig } from '@/components/InterviewSetup';
+
+// Dynamic imports for code splitting
+const InterviewSetup = dynamic(() => import('@/components/InterviewSetup'), {
+  loading: () => (
+    <div className="flex items-center justify-center py-20">
+      <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+    </div>
+  ),
+  ssr: false
+});
+
+const InterviewSession = dynamic(() => import('@/components/InterviewSession'), {
+  loading: () => (
+    <div className="flex items-center justify-center py-20">
+      <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+    </div>
+  ),
+  ssr: false
+});
+
+const InterviewResults = dynamic(() => import('@/components/InterviewResults'), {
+  loading: () => (
+    <div className="flex items-center justify-center py-20">
+      <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+    </div>
+  ),
+  ssr: false
+});
 
 type UploadedResume = Record<string, unknown> & {
   parsedContent: unknown;
@@ -23,6 +50,17 @@ export default function Home() {
   const [config, setConfig] = useState<InterviewConfig | null>(null);
   const [results, setResults] = useState<InterviewResultsData | null>(null);
   const { data: session, isPending } = authClient.useSession();
+
+  console.log('[HOME PAGE] Session state:', session);
+  console.log('[HOME PAGE] Is pending:', isPending);
+
+  // Redirect to login if no session and not pending
+  useEffect(() => {
+    if (!isPending && !session?.user) {
+      console.log('[HOME PAGE] No session found, redirecting to login');
+      window.location.href = '/auth/signin';
+    }
+  }, [session, isPending]);
 
   const handleResumeUploaded = (uploadedResume: Record<string, unknown>) => {
     console.log('Resume uploaded:', uploadedResume);

@@ -8,6 +8,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
 import { authClient } from '@/lib/auth-client';
+import { UploadButton } from '@/lib/uploadthing';
+import axios from 'axios';
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
 
 type ActivityItem = {
   id: number;
@@ -17,9 +21,16 @@ type ActivityItem = {
   status: 'completed' | 'in_progress';
 };
 
+type ResumeItem = {
+  id: string;
+  name: string;
+  url: string;
+  uploadedAt: string;
+};
+
 export default function ProfilePage() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'info' | 'settings' | 'activity'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'settings' | 'activity' | 'resume'>('info');
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [activityHistory] = useState<ActivityItem[]>([
@@ -27,6 +38,7 @@ export default function ProfilePage() {
     { id: 2, type: 'interview', title: 'Behavioral Interview', date: '2024-01-10', status: 'completed' },
     { id: 3, type: 'interview', title: 'System Design Interview', date: '2024-01-05', status: 'in_progress' },
   ]);
+  const [resumes, setResumes] = useState<ResumeItem[]>([]);
   const { data: session, isPending } = authClient.useSession();
   const user = session?.user;
   const profileName = nameDraft ?? user?.name ?? '';
@@ -41,6 +53,80 @@ export default function ProfilePage() {
       router.push('/auth/signin');
     }
   }, [isPending, router, user]);
+
+  useEffect(() => {
+    if (activeTab === 'resume' && user) {
+      fetchResumes();
+    }
+  }, [activeTab, user]);
+
+  const fetchResumes = async () => {
+    try {
+      console.log('[PROFILE PAGE] Fetching resumes with cookies');
+      const response = await axios.get(`${API_BASE_URL}/api/v1/resume/list`, {
+        withCredentials: true,
+      });
+      
+      console.log('[PROFILE PAGE] Fetched resumes data:', response.data);
+      console.log('[PROFILE PAGE] Number of resumes:', response.data.resumes?.length || 0);
+      setResumes(response.data.resumes || []);
+    } catch (error) {
+      console.error('[PROFILE PAGE] Failed to fetch resumes:', error);
+      if (axios.isAxiosError(error) && error.response?.status === 401) {
+        console.error('[PROFILE PAGE] Authentication required, redirecting to login');
+        router.push('/auth/signin');
+      }
+    }
+  };
+
+  const handleUploadComplete = async (res: any[]) => {
+    if (res && res.length > 0) {
+      const uploadedFile = res[0];
+      toast.loading('Uploading resume and extracting text...', { id: 'resume-upload' });
+      
+      try {
+        console.log('[PROFILE PAGE] Uploading resume to backend');
+        const response = await axios.post(`${API_BASE_URL}/api/v1/resume/upload`, {
+          fileUrl: uploadedFile.url,
+          fileName: uploadedFile.name,
+          fileSize: uploadedFile.size,
+        }, {
+          withCredentials: true,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        });
+
+        console.log('[PROFILE PAGE] Upload response data:', response.data);
+        const newResume: ResumeItem = {
+          id: response.data.resume?.id || Date.now().toString(),
+          name: uploadedFile.name,
+          url: uploadedFile.url,
+          uploadedAt: new Date().toISOString(),
+        };
+        setResumes(prev => [...prev, newResume]);
+        toast.success('Resume uploaded successfully!', { id: 'resume-upload' });
+        // Refresh the resume list
+        fetchResumes();
+      } catch (error) {
+        console.error('[PROFILE PAGE] Upload exception:', error);
+        toast.error('Failed to process resume', { id: 'resume-upload' });
+      }
+    }
+  };
+
+  const handleDeleteResume = async (id: string) => {
+    try {
+      await axios.delete(`/api/v1/resume/${id}`, {
+        withCredentials: true,
+      });
+      setResumes(prev => prev.filter(r => r.id !== id));
+      toast.success('Resume deleted successfully');
+    } catch (error) {
+      console.error('Failed to delete resume:', error);
+      toast.error('Failed to delete resume');
+    }
+  };
 
   const handleSignOut = async () => {
     try {
@@ -59,20 +145,14 @@ export default function ProfilePage() {
     setSaving(true);
 
     try {
-      const response = await fetch('/api/v1/user/profile', {
-        method: 'PUT',
+      await axios.put('/api/v1/user/profile', {
+        name: profileName,
+      }, {
+        withCredentials: true,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: profileName,
-        }),
       });
 
-      if (response.ok) {
-        toast.success('Profile updated successfully');
-      } else {
-        const data = await response.json();
-        toast.error(data.error || 'Failed to update profile');
-      }
+      toast.success('Profile updated successfully');
     } catch (error) {
       console.error('Profile update failed:', error);
       toast.error('Failed to update profile');
@@ -159,6 +239,16 @@ export default function ProfilePage() {
               }`}
             >
               Activity History
+            </button>
+            <button
+              onClick={() => setActiveTab('resume')}
+              className={`px-6 py-3 font-medium transition-colors ${
+                activeTab === 'resume'
+                  ? 'text-blue-600 border-b-2 border-blue-600'
+                  : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Resumes
             </button>
           </div>
 
@@ -299,6 +389,87 @@ export default function ProfilePage() {
                     {activityHistory.length === 0 && (
                       <div className="text-center py-8 text-gray-500">
                         <p>No activity history yet</p>
+                      </div>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {activeTab === 'resume' && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>My Resumes</CardTitle>
+                  <CardDescription>Manage your uploaded resumes</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="w-full">
+                    <div className="border-2 border-dashed border-blue-300 rounded-xl p-8 text-center bg-gradient-to-br from-blue-50 to-indigo-50 hover:border-blue-500 hover:from-blue-100 hover:to-indigo-100 transition-all cursor-pointer">
+                      <div className="w-16 h-16 mx-auto mb-4 bg-gradient-to-br from-blue-600 to-purple-600 rounded-full flex items-center justify-center shadow-lg">
+                        <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                        </svg>
+                      </div>
+                      <p className="text-lg font-semibold text-gray-800 mb-2">Upload Resume</p>
+                      <p className="text-sm text-gray-600 mb-4">PDF, DOCX, TXT files up to 10MB</p>
+                      <UploadButton
+                        endpoint="resumeUploader"
+                        onClientUploadComplete={handleUploadComplete}
+                        onUploadError={(error: any) => {
+                          const msg = typeof error === 'string'
+                            ? error
+                            : (typeof error?.message === 'string'
+                              ? error.message
+                              : (typeof error?.message === 'object' && error?.message?.message
+                                ? String(error.message.message)
+                                : (error?.code && error?.message ? `${error.code}: ${error.message}` : 'Upload failed')));
+                          toast.error(msg);
+                        }}
+                      />
+                    </div>
+                  </div>
+                  
+                  <div className="space-y-3">
+                    {resumes.map((resume) => (
+                      <motion.div
+                        key={resume.id}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors"
+                      >
+                        <div className="flex items-center gap-4">
+                          <div className="w-10 h-10 rounded-lg bg-red-100 flex items-center justify-center">
+                            <span className="text-red-600 text-lg">📄</span>
+                          </div>
+                          <div>
+                            <p className="font-medium text-gray-900">{resume.name}</p>
+                            <p className="text-sm text-gray-600">
+                              {new Date(resume.uploadedAt).toLocaleDateString()}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => window.open(resume.url, '_blank')}
+                          >
+                            View
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDeleteResume(resume.id)}
+                            className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      </motion.div>
+                    ))}
+                    {resumes.length === 0 && (
+                      <div className="text-center py-8 text-gray-500">
+                        <p>No resumes uploaded yet</p>
                       </div>
                     )}
                   </div>

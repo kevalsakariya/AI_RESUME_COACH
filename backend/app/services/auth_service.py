@@ -20,7 +20,9 @@ from types import SimpleNamespace
 from fastapi import Request
 
 def require_current_user(request: Request) -> Any:
-    """Extract user info from Request Authorization header or return dev fallback user."""
+    """Extract user info from Request Authorization header or raise UnauthorizedException."""
+    from app.core.exceptions import UnauthorizedException
+    
     auth_header = request.headers.get("Authorization") or request.headers.get("authorization")
     if auth_header and auth_header.startswith("Bearer "):
         token = auth_header.split(" ")[1]
@@ -44,7 +46,7 @@ def require_current_user(request: Request) -> Any:
                 user_uuid = sub_id
             return SimpleNamespace(id=user_uuid, email=payload.get("email", "user@example.com"))
 
-    return SimpleNamespace(id=uuid.UUID("11111111-1111-1111-1111-111111111111"), email="user@example.com")
+    raise UnauthorizedException("Authentication required. Please login to continue.")
 
 
 class AuthService:
@@ -67,13 +69,23 @@ class AuthService:
     async def login_user(
         self, payload: UserLoginRequest, user_agent: Optional[str] = None, ip_address: Optional[str] = None
     ) -> TokenResponse:
+        print(f"[AUTH SERVICE] Login attempt for email: {payload.email}")
+        
         user = await self.user_repo.get_by_email(payload.email)
-        if not user or not verify_password(payload.password, user.hashed_password):
-            raise UnauthorizedException("Invalid email or password")
+        if not user:
+            print(f"[AUTH SERVICE] User not found with email: {payload.email}")
+            raise UnauthorizedException("User not found with this email")
 
+        print(f"[AUTH SERVICE] User found, verifying password")
+        if not verify_password(payload.password, user.hashed_password):
+            print(f"[AUTH SERVICE] Password verification failed for email: {payload.email}")
+            raise UnauthorizedException("Incorrect Email/Password")
+
+        print(f"[AUTH SERVICE] Password verified, creating tokens for user: {user.id}")
         access_token = create_access_token(subject=user.id)
         refresh_token = create_refresh_token(subject=user.id)
 
+        print(f"[AUTH SERVICE] Tokens created, creating refresh session")
         expires_at = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
         await self.user_repo.create_refresh_session(
             user_id=user.id,
@@ -83,11 +95,15 @@ class AuthService:
             ip_address=ip_address,
         )
 
+        print(f"[AUTH SERVICE] Login successful for user: {user.id}")
         return TokenResponse(
             access_token=access_token,
             refresh_token=refresh_token,
             token_type="bearer",
             expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            user_id=str(user.id),
+            user_email=user.email,
+            user_name=user.full_name,
         )
 
     async def refresh_tokens(

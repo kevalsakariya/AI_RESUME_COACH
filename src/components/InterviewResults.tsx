@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from './ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from './ui/card';
@@ -51,6 +51,18 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
   const { score, strengths, weaknesses, answers, evaluations } = results;
   const [animatedScore, setAnimatedScore] = useState(0);
   const [showDetails, setShowDetails] = useState(-1);
+
+  const handleToggleDetails = useCallback((index: number) => {
+    setShowDetails(showDetails === index ? -1 : index);
+  }, [showDetails]);
+
+  const handleDownloadPDF = useCallback(() => {
+    generatePDFReport({ ...results, answers: results.answers || [], date: new Date() });
+  }, [results]);
+
+  const handleShare = useCallback(() => {
+    alert('Share functionality');
+  }, []);
 
   // Compute robust final score so it's never 0
   const finalScore = React.useMemo(() => {
@@ -121,10 +133,10 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
           <h1 className="text-lg sm:text-3xl font-bold text-gray-900">Interview Results</h1>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => alert('Share functionality')} className="min-h-[44px]">
+          <Button variant="outline" onClick={handleShare} className="min-h-[44px]">
             Share
           </Button>
-          <Button variant="outline" onClick={() => generatePDFReport({ ...results, answers: results.answers || [], date: new Date() })} className="min-h-[44px]">
+          <Button variant="outline" onClick={handleDownloadPDF} className="min-h-[44px]">
             PDF
           </Button>
         </div>
@@ -318,7 +330,7 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
                 >
                   <div
                     className="p-4 bg-gray-50 cursor-pointer flex justify-between items-center"
-                    onClick={() => setShowDetails(showDetails === index ? -1 : index)}
+                    onClick={() => handleToggleDetails(index)}
                   >
                     <div className="flex items-center gap-3">
                       <span className="font-semibold text-gray-900">Question {index + 1}</span>
@@ -434,7 +446,7 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
           variant="secondary"
           className="flex-1"
           size="lg"
-          onClick={() => generatePDFReport({ ...results, answers: results.answers || [], date: new Date() })}
+          onClick={handleDownloadPDF}
         >
           Download Report
         </Button>
@@ -442,7 +454,7 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
           variant="outline"
           className="flex-1"
           size="lg"
-          onClick={() => alert('Share functionality')}
+          onClick={handleShare}
         >
           Share Results
         </Button>

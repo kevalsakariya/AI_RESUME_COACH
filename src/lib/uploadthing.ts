@@ -1,17 +1,5 @@
-type UploadThingResult = Array<{
-  ufsUrl: string;
-  name: string;
-}>;
+import { generateUploadButton, generateUploadDropzone } from "@uploadthing/react";
+import type { OurFileRouter } from "@/app/api/uploadthing/uploadthing";
 
-export function useUploadThing(
-  _route: string,
-  _options: {
-    onClientUploadComplete?: (res: UploadThingResult) => void | Promise<void>;
-    onUploadError?: (error: { message: string }) => void;
-  } = {}
-) {
-  return {
-    startUpload: async (_files: File[]) => [] as UploadThingResult,
-    isUploading: false,
-  };
-}
+export const UploadButton = generateUploadButton<OurFileRouter>();
+export const UploadDropzone = generateUploadDropzone<OurFileRouter>();

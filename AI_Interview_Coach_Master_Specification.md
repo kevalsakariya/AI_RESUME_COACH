@@ -9,8 +9,8 @@ AI Interview Coach is an AI-powered interview preparation platform that understa
 - Resume upload
 - Role selection
 - Experience level
-- Top 10 interview questions
-- Top 10 model answers
+- Top 5 interview questions
+- Top 5 model answers
 - Preparation roadmap
 
 ### Smart Mode
