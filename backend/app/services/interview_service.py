@@ -67,7 +67,11 @@ class InterviewService:
             planner_context=planner_ctx,
         )
 
-        q_text = ai_result.get("question", "Tell me about your technical background and experience.")
+        q_text = (
+            ai_result.get("question")
+            or (ai_result.get("next_question", {}).get("question") if isinstance(ai_result.get("next_question"), dict) else None)
+            or "Tell me about your technical background and experience."
+        )
         fp = generate_question_fingerprint(q_text)
 
         first_question = await self.question_repo.create_question(

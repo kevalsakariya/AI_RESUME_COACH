@@ -7,7 +7,6 @@ from fastapi import APIRouter, HTTPException, Request, UploadFile, status, Depen
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ai_service import generate_strengths_weaknesses
 from app.services.auth_service import require_current_user
 from app.services.vector_service import add_resume_embedding
 from app.database.session import get_db

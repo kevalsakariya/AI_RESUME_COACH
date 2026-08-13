@@ -28,10 +28,30 @@ class ColabAIClient:
 
     def _prepare_payload(self, kwargs: Dict[str, Any]) -> Dict[str, Any]:
         payload = {k: v for k, v in kwargs.items() if v is not None}
-        resume_val = payload.get("resume") or payload.get("resume_text")
+        
+        # Resume payload mapping
+        resume_val = payload.get("resume") or payload.get("resume_text") or payload.get("resume_context")
         if resume_val is not None:
-            payload["resume"] = resume_val
-            payload["resume_text"] = resume_val
+            if isinstance(resume_val, (dict, list)):
+                import json
+                resume_val = json.dumps(resume_val)
+            payload["resume"] = str(resume_val)
+            payload["resume_text"] = str(resume_val)
+            
+        # Interview history mapping
+        history_val = (
+            payload.get("interview_history")
+            or payload.get("previous_questions")
+            or payload.get("interview_context")
+            or payload.get("memory")
+            or ""
+        )
+        if history_val:
+            if isinstance(history_val, (dict, list)):
+                import json
+                history_val = json.dumps(history_val)
+            payload["interview_history"] = str(history_val)
+
         return payload
 
     async def _post(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -60,14 +80,12 @@ class ColabAIClient:
                     else:
                         error_message = result.get("error", "Colab AI inference failed.")
                         logger.error("colab_ai_request_failed", endpoint=endpoint, error=error_message)
-                        # If raw_response or response is returned in error dict, attempt fallback return
-                        if "raw_response" in result or "response" in result:
+                        if "raw_response" in result or "response" in result or "question" in result or "ideal_answer" in result:
                             return result
                         raise ColabServiceException(f"Colab AI Error: {error_message}")
 
-                # If status is non-200, check if JSON containing raw_response / feedback / question is present
                 if isinstance(result, dict):
-                    if "raw_response" in result or "feedback" in result or "question" in result or "response" in result:
+                    if "raw_response" in result or "feedback" in result or "question" in result or "response" in result or "ideal_answer" in result:
                         logger.warning("colab_ai_recovered_from_non200", endpoint=endpoint, status_code=response.status_code)
                         return result
 
@@ -115,37 +133,144 @@ class ColabAIClient:
             return False
 
     async def generate_question(self, **kwargs) -> Dict[str, Any]:
+        """Calls POST /generate-question endpoint."""
         payload = self._prepare_payload(kwargs)
-        if payload.get("last_answer"):
-            return await self._post("generate-next-question", payload)
+        if "is_first_question" not in payload:
+            payload["is_first_question"] = not bool(payload.get("last_answer"))
+        if "difficulty" not in payload:
+            payload["difficulty"] = 1
         return await self._post("generate-question", payload)
 
+    async def generate_ideal_answer(self, **kwargs) -> Dict[str, Any]:
+        """Calls POST /generate-ideal-answer endpoint."""
+        payload = self._prepare_payload(kwargs)
+        if "question" not in payload and "question_text" in payload:
+            payload["question"] = payload["question_text"]
+        if "expected_answer" not in payload:
+            payload["expected_answer"] = payload.get("expected_info") or payload.get("expected_information") or []
+        return await self._post("generate-ideal-answer", payload)
+
+    async def analyze_pros_cons(self, **kwargs) -> Dict[str, Any]:
+        """Calls POST /analyze-pros-cons endpoint."""
+        payload = self._prepare_payload(kwargs)
+        if "candidate_answer" not in payload:
+            payload["candidate_answer"] = payload.get("answer") or payload.get("user_answer") or payload.get("answer_text") or ""
+        return await self._post("analyze-pros-cons", payload)
+
+    async def score_answer(self, **kwargs) -> Dict[str, Any]:
+        """Calls POST /score-answer endpoint."""
+        payload = self._prepare_payload(kwargs)
+        if "candidate_answer" not in payload:
+            payload["candidate_answer"] = payload.get("answer") or payload.get("user_answer") or payload.get("answer_text") or ""
+        return await self._post("score-answer", payload)
+
+    async def generate_improvement_tips(self, **kwargs) -> Dict[str, Any]:
+        """Calls POST /generate-improvement-tips endpoint."""
+        payload = self._prepare_payload(kwargs)
+        if "candidate_answer" not in payload:
+            payload["candidate_answer"] = payload.get("answer") or payload.get("user_answer") or payload.get("answer_text") or ""
+        return await self._post("generate-improvement-tips", payload)
+
     async def evaluate_answer(self, **kwargs) -> Dict[str, Any]:
+        """Orchestrates standard evaluation using ideal answer, pros/cons, score, and tips sub-endpoints."""
         payload = self._prepare_payload(kwargs)
-        if "answer" in payload and "user_answer" not in payload:
-            payload["user_answer"] = payload["answer"]
-        if "expected_info" not in payload:
-            question_str = payload.get("question", "interview question")
-            payload["expected_info"] = f"Write a complete, high-impact sample ideal answer demonstrating how a top-tier candidate should answer this question in an interview using STAR framework, architecture trade-offs, and metrics for: {question_str}"
-        return await self._post("evaluate-answer", payload)
+        q = payload.get("question") or payload.get("question_text") or "Technical Question"
+        cand_ans = payload.get("candidate_answer") or payload.get("answer") or payload.get("user_answer") or payload.get("answer_text") or ""
+        exp_info = payload.get("expected_answer") or payload.get("expected_info") or payload.get("expected_information") or []
 
-    async def generate_next_question(self, **kwargs) -> Dict[str, Any]:
-        payload = self._prepare_payload(kwargs)
-        if "last_answer" in payload and "user_answer" not in payload:
-            payload["user_answer"] = payload["last_answer"]
-        return await self._post("generate-next-question", payload)
+        # 1. Generate Ideal Answer
+        ideal_res = await self.generate_ideal_answer(question=q, expected_answer=exp_info)
+        ideal_ans = ideal_res.get("ideal_answer", "")
 
-    async def generate_resume_analysis(self, **kwargs) -> Dict[str, Any]:
-        payload = self._prepare_payload(kwargs)
-        return await self._post("analyze-resume", payload)
+        # 2. Analyze Pros and Cons
+        pros_cons = await self.analyze_pros_cons(question=q, candidate_answer=cand_ans, ideal_answer=ideal_ans)
+        pros = pros_cons.get("pros", [])
+        cons = pros_cons.get("cons", [])
+
+        # 3. Score Answer
+        scores = await self.score_answer(question=q, candidate_answer=cand_ans, ideal_answer=ideal_ans)
+        
+        # 4. Improvement Tips
+        tips = await self.generate_improvement_tips(question=q, candidate_answer=cand_ans, ideal_answer=ideal_ans)
+
+        overall_score = scores.get("score", 75)
+        tech_score = scores.get("technical_score", overall_score)
+        comm_score = scores.get("communication_score", overall_score)
+        conf_score = scores.get("confidence_score", overall_score)
+
+        feedback_text = (
+            "Pros:\n" + "\n".join([f"• {p}" for p in pros]) +
+            "\n\nCons:\n" + "\n".join([f"• {c}" for c in cons])
+        )
+
+        return {
+            "success": True,
+            "evaluation": {
+                "correctness": "correct" if overall_score >= 80 else "mostly_correct",
+                "feedback": feedback_text,
+                "missing_concepts": cons,
+                "suggested_improvements": tips.get("improvement_tips", []),
+                "technical_score": tech_score,
+                "communication_score": comm_score,
+                "confidence_score": conf_score,
+                "grammar_score": 85,
+                "score": overall_score,
+            },
+            "score": overall_score,
+            "technicalAccuracy": tech_score,
+            "communication": comm_score,
+            "professionalism": conf_score,
+            "confidence": conf_score,
+            "completeness": overall_score,
+            "feedback": feedback_text,
+            "improvedAnswer": ideal_ans,
+            "ideal_answer": ideal_ans,
+            "pros": pros,
+            "cons": cons,
+            "improvement_tips": tips.get("improvement_tips", []),
+        }
 
     async def generate_final_report(self, **kwargs) -> Dict[str, Any]:
+        """Calls POST /generate-final-report endpoint and formats response for database repositories."""
         payload = self._prepare_payload(kwargs)
-        return await self._post("generate-report", payload)
+        res = await self._post("generate-final-report", payload)
+        
+        if isinstance(res, dict):
+            resume_text = payload.get("resume_text") or payload.get("resume") or ""
+            
+            # Enrich resume skills/projects if missing
+            if "skills" not in res:
+                from app.services.ai_service import _extract_resume_topics
+                extracted = _extract_resume_topics(resume_text)
+                res["skills"] = [{"name": s, "category": "Technical"} for s in extracted.get("skills", [])]
+                res["projects"] = [
+                    {"title": p, "description": f"Key project: {p}", "technologies_used": extracted.get("skills", [])}
+                    for p in extracted.get("projects", [])
+                ]
+                
+            summary = res.get("summary") or res.get("response") or "Analysis completed."
+            res["summary"] = summary
+                
+            # Enrich report fields if missing
+            score = res.get("overall_score") or res.get("score") or 80
+            res["overall_score"] = float(score)
+            
+            res.setdefault("overall_rating", "Strong Candidate" if score >= 80 else ("Competent" if score >= 70 else "Needs Improvement"))
+            res.setdefault("technical_performance", summary)
+            res.setdefault("communication_performance", "Clear communication with structured explanations.")
+            res.setdefault("confidence_performance", "Demonstrated solid technical confidence.")
+            res.setdefault("project_feedback", summary)
+                
+            strengths = res.get("strengths") or []
+            weaknesses = res.get("weaknesses") or []
+            recs = res.get("recommendations") or []
+            
+            res.setdefault("strong_topics", strengths)
+            res.setdefault("weak_topics", weaknesses)
+            res.setdefault("roadmap", recs)
+            res.setdefault("recommended_topics", recs)
 
-    async def generate_strengths_weaknesses(self, **kwargs) -> Dict[str, Any]:
-        payload = self._prepare_payload(kwargs)
-        return await self._post("strengths-weaknesses", payload)
+        return res or {}
 
 
 colab_client = ColabAIClient()

@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request, status
 
-from app.services.ai_service import evaluate_answer, generate_question, generate_strengths_weaknesses
+from app.services.ai_service import evaluate_answer, generate_question, generate_final_report
 from app.services.auth_service import require_current_user
 from app.services.vector_service import get_past_weaknesses
 
@@ -67,7 +67,7 @@ async def complete_interview(request: Request) -> Dict[str, Any]:
     score = 0
 
     try:
-        analysis = await generate_strengths_weaknesses(json.dumps(resume) if isinstance(resume, (dict, list)) else str(resume), answers)
+        analysis = await generate_final_report(json.dumps(resume) if isinstance(resume, (dict, list)) else str(resume), json.dumps(answers))
         strengths = analysis.get("strengths", [])
         weaknesses = analysis.get("weaknesses", [])
     except Exception:

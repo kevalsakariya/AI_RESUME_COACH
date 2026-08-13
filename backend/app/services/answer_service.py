@@ -66,8 +66,8 @@ class AnswerService:
             memory=memory_ctx,
         )
 
-        eval_data = ai_eval.get("evaluation", {})
-        topics_data = ai_eval.get("topics", {})
+        eval_data = ai_eval.get("evaluation") or ai_eval
+        topics_data = ai_eval.get("topics") or {"weak_topics": ai_eval.get("cons", []), "strong_topics": ai_eval.get("pros", [])}
 
         # Step 5: Save Evaluation & Scores to PostgreSQL
         await self.answer_repo.save_evaluation_and_scores(
@@ -103,16 +103,17 @@ class AnswerService:
             # Generate Next Question via Planner & Colab
             planner_ctx = await self.planner_service.plan_next_step(interview, resume, eval_data)
             
-            ai_next_q = await colab_client.generate_next_question(
+            ai_next_q = await colab_client.generate_question(
                 resume_context=resume_ctx,
                 interview_context=interview_ctx,
                 memory=memory_ctx,
                 planner_context=planner_ctx,
                 last_evaluation=eval_data,
+                is_first_question=False,
             )
 
-            q_data = ai_next_q.get("next_question", {})
-            q_text = q_data.get("question", "What is your experience with this topic?")
+            q_data = ai_next_q.get("next_question") or ai_next_q
+            q_text = q_data.get("question") or "What is your experience with this topic?"
             
             # Check duplicate & fingerprint
             fp = generate_question_fingerprint(q_text)

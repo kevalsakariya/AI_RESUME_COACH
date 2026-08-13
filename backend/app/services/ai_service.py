@@ -16,11 +16,6 @@ class EvaluationResult(BaseModel):
     improvedAnswer: str = Field(...)
 
 
-class StrengthsWeaknessesResult(BaseModel):
-    strengths: List[str] = Field(default_factory=list)
-    weaknesses: List[str] = Field(default_factory=list)
-
-
 def _normalize_string_list(items: Any) -> List[str]:
     """Normalize any list of items (strings, dicts) into a list of clean strings."""
     if not isinstance(items, list):
@@ -158,33 +153,20 @@ async def generate_question(
     )
 
     try:
-        if last_answer:
-            result = await colab_client.generate_next_question(
-                resume=resume,
-                job_role=job_role,
-                experience_level=experience_level,
-                category=category,
-                previous_questions=prev_q,
-                company_name=company_name,
-                past_weaknesses=past_weaknesses or [],
-                last_answer=last_answer,
-                question_number=q_index + 1,
-                target_topic=target_topic,
-                instruction=instruction,
-            )
-        else:
-            result = await colab_client.generate_question(
-                resume=resume,
-                job_role=job_role,
-                experience_level=experience_level,
-                category=category,
-                previous_questions=prev_q,
-                company_name=company_name,
-                past_weaknesses=past_weaknesses or [],
-                question_number=q_index + 1,
-                target_topic=target_topic,
-                instruction=instruction,
-            )
+        result = await colab_client.generate_question(
+            resume=resume,
+            job_role=job_role,
+            experience_level=experience_level,
+            category=category,
+            previous_questions=prev_q,
+            company_name=company_name,
+            past_weaknesses=past_weaknesses or [],
+            last_answer=last_answer,
+            question_number=q_index + 1,
+            target_topic=target_topic,
+            instruction=instruction,
+            is_first_question=not bool(last_answer or prev_q),
+        )
 
         extracted_question = _extract_question_text(result)
         if extracted_question:
@@ -210,80 +192,30 @@ async def evaluate_answer(question: str, answer: str, resume: str) -> Dict[str, 
         raise ColabServiceException(f"Failed to evaluate answer from AI server: {str(e)}")
 
     eval_data = result.get("evaluation", result) if isinstance(result, dict) else {}
-    if isinstance(eval_data, dict):
-        raw_target = eval_data.get("response") or eval_data.get("raw_response")
-        if isinstance(raw_target, str):
-            resp_str = raw_target.strip()
-            try:
-                import json
-                parsed_resp = json.loads(resp_str)
-                if isinstance(parsed_resp, dict):
-                    eval_data = {**eval_data, **parsed_resp}
-            except Exception:
-                fb_m = re.search(r'"feedback"\s*:\s*"(.*?)"', resp_str, flags=re.DOTALL)
-                sc_m = re.search(r'"score"\s*:\s*(\d+)', resp_str)
-                id_m = re.search(r'"ideal_answer"\s*:\s*"(.*)', resp_str, flags=re.DOTALL)
-                if fb_m:
-                    eval_data["feedback"] = fb_m.group(1).replace('\\n', '\n')
-                if sc_m:
-                    eval_data["score"] = int(sc_m.group(1))
-                if id_m:
-                    eval_data["ideal_answer"] = id_m.group(1).rstrip('"} \n').replace('\\n', '\n')
 
-    if not eval_data or not isinstance(eval_data, dict):
-        raise ColabServiceException("AI server returned invalid evaluation format.")
-
-    raw_score = eval_data.get("score", 75)
+    raw_score = eval_data.get("score", result.get("score", 75))
     score = round(float(raw_score)) if raw_score is not None else 75
-    raw_conf = eval_data.get("confidence", score)
+    raw_conf = eval_data.get("confidence", result.get("confidence", score))
     conf = round(float(raw_conf)) if raw_conf is not None else score
 
-    tech = float(eval_data.get("technicalAccuracy", eval_data.get("technical_score", score)))
-    comm = float(eval_data.get("communication", eval_data.get("communication_score", score)))
-    prof = float(eval_data.get("professionalism", conf))
-    comp = float(eval_data.get("completeness", score))
+    tech = float(eval_data.get("technicalAccuracy", eval_data.get("technical_score", result.get("technicalAccuracy", score))))
+    comm = float(eval_data.get("communication", eval_data.get("communication_score", result.get("communication", score))))
+    prof = float(eval_data.get("professionalism", result.get("professionalism", conf)))
+    comp = float(eval_data.get("completeness", result.get("completeness", score)))
 
-    feedback = eval_data.get("feedback") or eval_data.get("message") or ""
+    feedback = eval_data.get("feedback") or result.get("feedback") or ""
     if isinstance(feedback, dict):
         feedback = feedback.get("message") or str(feedback)
     elif isinstance(feedback, list):
         feedback = " ".join([str(x) for x in feedback])
 
-    raw_improved = (
+    improved_str = (
         eval_data.get("ideal_answer")
-        or eval_data.get("ideal_ans")
         or eval_data.get("improvedAnswer")
-        or eval_data.get("improved_answer")
-        or eval_data.get("suggested_improvements")
-        or ""
+        or result.get("improvedAnswer")
+        or result.get("ideal_answer")
+        or "N/A"
     )
-
-    improved_str = ""
-    if isinstance(raw_improved, str) and raw_improved.strip():
-        improved_str = raw_improved.strip()
-    elif isinstance(raw_improved, list):
-        joined = " ".join([str(x).strip() for x in raw_improved if str(x).strip()])
-        if len(joined.split()) > 5:
-            improved_str = joined
-    elif isinstance(raw_improved, dict):
-        improved_str = str(raw_improved.get("text") or raw_improved.get("answer") or raw_improved)
-
-    # Fallback only if Colab returns no ideal_answer
-    if not improved_str:
-        new_terms = eval_data.get("new_terms") or eval_data.get("missing_concepts") or []
-        terms_list = []
-        if isinstance(new_terms, list):
-            terms_list = [str(t).strip() for t in new_terms if str(t).strip()]
-        
-        tech_focus = ", ".join(terms_list) if terms_list else "system architecture & STAR metrics"
-        clean_q = re.sub(r'[\?\.]+$', '', question.strip())
-
-        improved_str = (
-            f"Here is the complete ideal answer you should give if an interviewer asks '{clean_q}':\n\n"
-            f"• **Situation & Context**: 'In my key project, when addressing {clean_q[:70]}..., the core challenge was ensuring high scalability, data integrity, and low latency.'\n\n"
-            f"• **Technical Implementation**: 'To achieve this, I engineered the solution using {tech_focus}. I implemented structured error handling, asynchronous task queues, and optimized data access patterns to prevent performance bottlenecks.'\n\n"
-            f"• **Measured Result**: 'This approach improved execution efficiency, reduced API response latency by over 30%, and ensured robust production reliability.'"
-        )
 
     return {
         "score": score,
@@ -297,24 +229,68 @@ async def evaluate_answer(question: str, answer: str, resume: str) -> Dict[str, 
     }
 
 
-async def generate_strengths_weaknesses(
-    resume: str, interview_answers: List[Dict[str, str]]
-) -> Dict[str, List[str]]:
-    """Generate candidate strengths and weaknesses directly via remote Colab AI LLM backend."""
+async def generate_ideal_answer(
+    question: str, expected_answer: Optional[List[str]] = None
+) -> Dict[str, Any]:
+    """Generate an ideal answer for a technical question via remote Colab AI LLM backend."""
     try:
-        result = await colab_client.generate_strengths_weaknesses(
-            resume=resume,
-            interview_answers=interview_answers,
+        return await colab_client.generate_ideal_answer(
+            question=question, expected_answer=expected_answer or []
         )
     except Exception as e:
-        logger.error("generate_strengths_weaknesses_colab_failed", error=str(e))
-        raise ColabServiceException(f"Failed to generate analysis from AI server: {str(e)}")
+        logger.error("generate_ideal_answer_colab_failed", error=str(e))
+        raise ColabServiceException(f"Failed to generate ideal answer from AI server: {str(e)}")
 
-    if not isinstance(result, dict):
-        raise ColabServiceException("AI server returned invalid strengths/weaknesses format.")
 
-    return {
-        "strengths": _normalize_string_list(result.get("strengths", [])),
-        "weaknesses": _normalize_string_list(result.get("weaknesses", [])),
-    }
+async def analyze_pros_cons(
+    question: str, candidate_answer: str, ideal_answer: str
+) -> Dict[str, Any]:
+    """Analyze pros and cons of a candidate answer via remote Colab AI LLM backend."""
+    try:
+        return await colab_client.analyze_pros_cons(
+            question=question, candidate_answer=candidate_answer, ideal_answer=ideal_answer
+        )
+    except Exception as e:
+        logger.error("analyze_pros_cons_colab_failed", error=str(e))
+        raise ColabServiceException(f"Failed to analyze pros/cons from AI server: {str(e)}")
+
+
+async def score_answer(
+    question: str, candidate_answer: str, ideal_answer: str
+) -> Dict[str, Any]:
+    """Score a candidate answer via remote Colab AI LLM backend."""
+    try:
+        return await colab_client.score_answer(
+            question=question, candidate_answer=candidate_answer, ideal_answer=ideal_answer
+        )
+    except Exception as e:
+        logger.error("score_answer_colab_failed", error=str(e))
+        raise ColabServiceException(f"Failed to score answer from AI server: {str(e)}")
+
+
+async def generate_improvement_tips(
+    question: str, candidate_answer: str, ideal_answer: str
+) -> Dict[str, Any]:
+    """Generate improvement tips via remote Colab AI LLM backend."""
+    try:
+        return await colab_client.generate_improvement_tips(
+            question=question, candidate_answer=candidate_answer, ideal_answer=ideal_answer
+        )
+    except Exception as e:
+        logger.error("generate_improvement_tips_colab_failed", error=str(e))
+        raise ColabServiceException(f"Failed to generate improvement tips from AI server: {str(e)}")
+
+
+async def generate_final_report(
+    resume_text: str, interview_history: Optional[str] = None
+) -> Dict[str, Any]:
+    """Generate final report via remote Colab AI LLM backend."""
+    try:
+        return await colab_client.generate_final_report(
+            resume_text=resume_text, interview_history=interview_history or ""
+        )
+    except Exception as e:
+        logger.error("generate_final_report_colab_failed", error=str(e))
+        raise ColabServiceException(f"Failed to generate final report from AI server: {str(e)}")
+
 

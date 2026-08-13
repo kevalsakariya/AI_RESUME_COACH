@@ -5,7 +5,7 @@ from langgraph.graph import END, START, StateGraph
 from app.services.ai_service import (
     evaluate_answer,
     generate_question,
-    generate_strengths_weaknesses,
+    generate_final_report,
 )
 from app.services.vector_service import get_past_weaknesses, add_interview_evaluation
 
@@ -62,13 +62,14 @@ async def session_manager(state: InterviewState) -> Dict[str, Any]:
 
 async def final_evaluator(state: InterviewState) -> Dict[str, Any]:
     if state.get("mode") == "ultra-pro":
-        analysis = await generate_strengths_weaknesses(state["resume"], state["answers"])
+        import json
+        analysis = await generate_final_report(state["resume"], json.dumps(state["answers"]))
         avg_score = 0
         if state["evaluations"]:
             avg_score = round(sum(item["score"] for item in state["evaluations"]) / len(state["evaluations"]))
         return {
-            "strengths": analysis["strengths"],
-            "weaknesses": analysis["weaknesses"],
+            "strengths": analysis.get("strengths", []),
+            "weaknesses": analysis.get("weaknesses", []),
             "score": avg_score,
         }
     return {}

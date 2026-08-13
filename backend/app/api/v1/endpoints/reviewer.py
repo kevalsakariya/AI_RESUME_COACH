@@ -2,7 +2,6 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException, Request, status
 
-from app.services.ai_service import generate_strengths_weaknesses
 from app.services.auth_service import require_current_user
 
 router = APIRouter()

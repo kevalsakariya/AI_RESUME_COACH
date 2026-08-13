@@ -28,7 +28,7 @@ class ResumeService:
         )
 
         # Step 3: Trigger Colab AI for Resume Analysis
-        ai_result = await colab_client.generate_resume_analysis(
+        ai_result = await colab_client.generate_final_report(
             resume_text=extracted_text, user_id=str(user_id)
         )
 
