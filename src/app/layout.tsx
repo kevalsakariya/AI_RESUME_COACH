@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   description: "Practice interviews with AI-powered feedback",
 };
 
+
 export default function RootLayout({
   children,
 }: Readonly<{
