@@ -59,27 +59,63 @@ class AnswerService:
 
         # Step 4: Call Colab AI to Evaluate Answer
         ai_eval = await colab_client.evaluate_answer(
+            question=question.question_text,
             question_text=question.question_text,
-            expected_information=question.expected_information or [],
+            user_answer=answer_text,
             answer_text=answer_text,
+            expected_information=question.expected_information or [],
+            resume=resume.raw_text if resume and resume.raw_text else str(resume_ctx),
             interview_context=interview_ctx,
             memory=memory_ctx,
         )
 
-        eval_data = ai_eval.get("evaluation", {})
+        eval_data = ai_eval.get("evaluation") or ai_eval
+        if not isinstance(eval_data, dict):
+            eval_data = {}
+
         topics_data = ai_eval.get("topics", {})
+        if not isinstance(topics_data, dict):
+            topics_data = {}
+
+        def _get_score(key: str, alt_keys: Optional[List[str]] = None) -> int:
+            keys_to_check = [key] + (alt_keys or [])
+            for k in keys_to_check:
+                val = eval_data.get(k)
+                if val is not None:
+                    try:
+                        score_num = float(val)
+                        if 0 < score_num <= 10:
+                            score_num *= 10
+                        return int(round(max(0, min(100, score_num))))
+                    except (ValueError, TypeError):
+                        pass
+            return 75
+
+        feedback_text = (
+            eval_data.get("feedback")
+            or eval_data.get("interviewer_notes")
+            or eval_data.get("message")
+            or "Good response."
+        )
+        if isinstance(feedback_text, dict):
+            feedback_text = feedback_text.get("overall") or str(feedback_text)
+        elif isinstance(feedback_text, list):
+            feedback_text = " ".join([str(x) for x in feedback_text])
+
+        missing = eval_data.get("missing_concepts") or eval_data.get("missing_points") or []
+        improvements = eval_data.get("suggested_improvements") or eval_data.get("tips") or []
 
         # Step 5: Save Evaluation & Scores to PostgreSQL
         await self.answer_repo.save_evaluation_and_scores(
             answer_id=answer.id,
             correctness=eval_data.get("correctness", "mostly_correct"),
-            feedback=eval_data.get("feedback", "Good response."),
-            missing_concepts=eval_data.get("missing_concepts", []),
-            suggested_improvements=eval_data.get("suggested_improvements", []),
-            technical_score=eval_data.get("technical_score", 75),
-            communication_score=eval_data.get("communication_score", 75),
-            confidence_score=eval_data.get("confidence_score", 75),
-            grammar_score=eval_data.get("grammar_score", 85),
+            feedback=str(feedback_text),
+            missing_concepts=missing if isinstance(missing, list) else [str(missing)],
+            suggested_improvements=improvements if isinstance(improvements, list) else [str(improvements)],
+            technical_score=_get_score("technical_score", ["technicalAccuracy", "technical"]),
+            communication_score=_get_score("communication_score", ["communication"]),
+            confidence_score=_get_score("confidence_score", ["confidence"]),
+            grammar_score=_get_score("grammar_score", ["professionalism", "professionalism_score"]),
         )
 
         # Step 6: Update Memory (Topic Memory & Session Summary)
@@ -103,16 +139,27 @@ class AnswerService:
             # Generate Next Question via Planner & Colab
             planner_ctx = await self.planner_service.plan_next_step(interview, resume, eval_data)
             
-            ai_next_q = await colab_client.generate_next_question(
-                resume_context=resume_ctx,
-                interview_context=interview_ctx,
-                memory=memory_ctx,
-                planner_context=planner_ctx,
-                last_evaluation=eval_data,
-            )
+            try:
+                ai_next_q = await colab_client.generate_next_question(
+                    resume=resume.raw_text if resume and resume.raw_text else str(resume_ctx),
+                    resume_context=resume_ctx,
+                    interview_context=interview_ctx,
+                    memory=memory_ctx,
+                    planner_context=planner_ctx,
+                    last_answer=answer_text,
+                    last_evaluation=eval_data,
+                )
+            except Exception:
+                ai_next_q = {}
 
-            q_data = ai_next_q.get("next_question", {})
-            q_text = q_data.get("question", "What is your experience with this topic?")
+            q_data = ai_next_q.get("next_question") or ai_next_q
+            if not isinstance(q_data, dict):
+                q_data = {}
+            q_text = (
+                q_data.get("question")
+                or q_data.get("question_text")
+                or f"Based on your response regarding {planner_ctx.get('topic', 'technical experience')}, could you elaborate further on how you handled performance optimization and architectural trade-offs in your project?"
+            )
             
             # Check duplicate & fingerprint
             fp = generate_question_fingerprint(q_text)

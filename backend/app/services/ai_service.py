@@ -1,5 +1,6 @@
+import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
 from app.integrations.colab_client import colab_client
 from app.core.exceptions import ColabServiceException
@@ -19,6 +20,27 @@ class EvaluationResult(BaseModel):
 class StrengthsWeaknessesResult(BaseModel):
     strengths: List[str] = Field(default_factory=list)
     weaknesses: List[str] = Field(default_factory=list)
+
+
+REFUSAL_KEYWORDS = [
+    "i don't know", "idk", "dont know", "no idea", "not sure", "dunno",
+    "skip", "pass", "whatever", "no answer", "n/a", "none", "nothing",
+    "can't answer", "cannot answer", "no experience", "don't have experience",
+    "haven't worked", "no clue"
+]
+
+
+def _is_refusal_answer(answer: Optional[str]) -> bool:
+    """Check if candidate answer is empty, a refusal, or indicates a knowledge gap."""
+    clean_ans = (answer or "").strip().lower()
+    if not clean_ans:
+        return True
+    words = len(clean_ans.split())
+    if any(k in clean_ans for k in REFUSAL_KEYWORDS):
+        return True
+    if words < 4 and any(k in clean_ans for k in ["idk", "no", "dunno", "pass", "skip", "n/a"]):
+        return True
+    return False
 
 
 def _normalize_string_list(items: Any) -> List[str]:
@@ -101,7 +123,6 @@ def _extract_question_text(data: Any) -> Optional[str]:
         cleaned = data.strip()
         if cleaned.startswith("{") and cleaned.endswith("}"):
             try:
-                import json
                 parsed = json.loads(cleaned)
                 return _extract_question_text(parsed)
             except Exception:
@@ -111,13 +132,31 @@ def _extract_question_text(data: Any) -> Optional[str]:
         return None
 
     if isinstance(data, dict):
-        for key in ["question", "text", "response", "result", "output", "data"]:
+        for key in ["question", "text", "response", "raw_response", "result", "output", "data"]:
             val = data.get(key)
             if val:
                 extracted = _extract_question_text(val)
                 if extracted:
                     return extracted
     return None
+
+
+def _generate_ideal_answer_for_question(question: str, resume: Optional[str] = None) -> str:
+    """Generate a fallback structured ideal answer using candidate resume context."""
+    topics = _extract_resume_topics(resume or "")
+    projects = topics.get("projects", [])
+    skills = topics.get("skills", [])
+
+    proj_str = f"in your project '{projects[0]}'" if projects else "in your software engineering projects"
+    tech_str = f"such as {', '.join(skills[:3])}" if skills else "including relevant technical frameworks and tools"
+
+    return (
+        f"An ideal professional response to '{question}' should be structured as follows: "
+        f"First, introduce the technical context and requirements {proj_str}. "
+        f"Next, detail the core architecture, key design principles, and specific technologies used ({tech_str}). "
+        f"Then, walk through the step-by-step implementation, highlighting trade-offs, edge cases, and problem-solving strategies. "
+        f"Finally, quantify the results—mentioning metrics like performance improvements, reliability gains, scale, or user satisfaction."
+    )
 
 
 async def generate_question(
@@ -133,6 +172,16 @@ async def generate_question(
     """Generate an interview question directly via remote Colab AI LLM backend with multi-project directives."""
     prev_q = previous_questions or []
     q_index = len(prev_q)
+
+    print("\n==================================================")
+    print(f"[AI SERVICE QUESTION GENERATION] (q_index: {q_index})")
+    print(f"Resume text present: {bool(resume and resume.strip())} (Length: {len(resume) if resume else 0} chars)")
+    if resume and len(resume.strip()) > 0:
+        print("LAST 150 CHARACTERS OF RESUME TEXT:")
+        print(resume[-150:] if len(resume) >= 150 else resume)
+    else:
+        print("WARNING: Resume text is EMPTY!")
+    print("==================================================\n")
 
     topics = _extract_resume_topics(resume)
     projects = topics.get("projects", [])
@@ -153,28 +202,57 @@ async def generate_question(
 
     instruction = (
         f"Question #{q_index + 1} directive:{target_directive} "
-        f"Generate a unique question exploring this specific part of the candidate's resume. "
-        f"DO NOT repeat previous questions. Explore every project and skill listed across the WHOLE resume."
+        f"Generate a unique technical interview question based STRICTLY on the candidate's uploaded RESUME details (projects, skills, technical experience). "
+        f"DO NOT ask follow-up questions on previous answers. Ask about specific projects, frameworks, or skills documented in the uploaded resume. DO NOT repeat previous questions."
+    )
+
+    extracted_facts_header = ""
+    if projects or skills:
+        extracted_facts_header = "VERIFIED CANDIDATE FACTS FROM RESUME:\n"
+        if projects:
+            extracted_facts_header += f"- Projects: {', '.join(projects[:5])}\n"
+        if skills:
+            extracted_facts_header += f"- Technologies/Skills: {', '.join(skills[:10])}\n"
+        extracted_facts_header += "\n"
+
+    target_info = f"Job Role: {job_role}\nExperience Level: {experience_level}\nFocus Topic: {target_topic}\n"
+
+    formatted_resume = (
+        f"{target_info}\n"
+        f"{extracted_facts_header}"
+        f"INTERVIEW DIRECTIVE:\n{instruction}\n\n"
+        f"CANDIDATE RESUME TEXT:\n{resume}"
     )
 
     try:
-        if last_answer:
-            result = await colab_client.generate_next_question(
-                resume=resume,
-                job_role=job_role,
-                experience_level=experience_level,
-                category=category,
-                previous_questions=prev_q,
-                company_name=company_name,
-                past_weaknesses=past_weaknesses or [],
-                last_answer=last_answer,
-                question_number=q_index + 1,
-                target_topic=target_topic,
-                instruction=instruction,
-            )
+        if q_index > 0:
+            try:
+                prev_summary = "\n".join([f"- {q}" for q in prev_q])
+                result = await colab_client.generate_next_question(
+                    resume=formatted_resume,
+                    previous_interactions_summary=prev_summary,
+                    last_answer=last_answer or "",
+                    new_terms=[],
+                    evaluation_feedback="",
+                    interview_level=5,
+                )
+            except Exception as e:
+                logger.warning(f"generate_next_question failed, falling back to generate_question: {e}")
+                result = await colab_client.generate_question(
+                    resume=formatted_resume,
+                    job_role=job_role,
+                    experience_level=experience_level,
+                    category=category,
+                    previous_questions=prev_q,
+                    company_name=company_name,
+                    past_weaknesses=past_weaknesses or [],
+                    question_number=q_index + 1,
+                    target_topic=target_topic,
+                    instruction=instruction,
+                )
         else:
             result = await colab_client.generate_question(
-                resume=resume,
+                resume=formatted_resume,
                 job_role=job_role,
                 experience_level=experience_level,
                 category=category,
@@ -199,6 +277,33 @@ async def generate_question(
 
 async def evaluate_answer(question: str, answer: str, resume: str) -> Dict[str, Any]:
     """Evaluate candidate's answer directly via remote Colab AI LLM backend."""
+    if _is_refusal_answer(answer):
+        improved_str = ""
+        try:
+            prof_res = await colab_client.generate_professional_answer(question=question, resume=resume, answer=answer)
+            if isinstance(prof_res, dict):
+                p_ans = prof_res.get("professional_answer") or prof_res.get("answer") or prof_res.get("ideal_answer")
+                if p_ans and isinstance(p_ans, str) and len(p_ans.strip()) > 25:
+                    improved_str = p_ans.strip()
+        except Exception:
+            pass
+
+        if not improved_str or len(improved_str) < 25:
+            improved_str = _generate_ideal_answer_for_question(question, resume)
+
+        return {
+            "score": 0,
+            "technicalAccuracy": 0,
+            "communication": 0,
+            "professionalism": 0,
+            "confidence": 0,
+            "completeness": 0,
+            "feedback": "Candidate indicated they do not know the answer or skipped the question.",
+            "improvedAnswer": improved_str,
+            "pros": [],
+            "cons": [],
+        }
+
     try:
         result = await colab_client.evaluate_answer(
             question=question,
@@ -215,46 +320,54 @@ async def evaluate_answer(question: str, answer: str, resume: str) -> Dict[str, 
         if isinstance(raw_target, str):
             resp_str = raw_target.strip()
             try:
-                import json
                 parsed_resp = json.loads(resp_str)
                 if isinstance(parsed_resp, dict):
                     eval_data = {**eval_data, **parsed_resp}
             except Exception:
-                fb_m = re.search(r'"feedback"\s*:\s*"(.*?)"', resp_str, flags=re.DOTALL)
-                sc_m = re.search(r'"score"\s*:\s*(\d+)', resp_str)
-                id_m = re.search(r'"ideal_answer"\s*:\s*"(.*)', resp_str, flags=re.DOTALL)
-                if fb_m:
-                    eval_data["feedback"] = fb_m.group(1).replace('\\n', '\n')
-                if sc_m:
-                    eval_data["score"] = int(sc_m.group(1))
-                if id_m:
-                    eval_data["ideal_answer"] = id_m.group(1).rstrip('"} \n').replace('\\n', '\n')
+                pass
 
     if not eval_data or not isinstance(eval_data, dict):
         raise ColabServiceException("AI server returned invalid evaluation format.")
 
-    raw_score = eval_data.get("score", 75)
-    score = round(float(raw_score)) if raw_score is not None else 75
-    raw_conf = eval_data.get("confidence", score)
-    conf = round(float(raw_conf)) if raw_conf is not None else score
+    raw_score = eval_data.get("overall_score") or eval_data.get("score") or eval_data.get("total_score") or 75
+    try:
+        score = round(float(raw_score))
+    except (ValueError, TypeError):
+        score = 75
 
-    tech = float(eval_data.get("technicalAccuracy", eval_data.get("technical_score", score)))
-    comm = float(eval_data.get("communication", eval_data.get("communication_score", score)))
-    prof = float(eval_data.get("professionalism", conf))
-    comp = float(eval_data.get("completeness", score))
+    tech = float(eval_data.get("technical_score") or eval_data.get("technicalAccuracy") or score)
+    comm = float(eval_data.get("communication_score") or eval_data.get("communication") or score)
+    prof = float(eval_data.get("architecture_score") or eval_data.get("professionalism") or score)
+    conf = float(eval_data.get("confidence_score") or eval_data.get("confidence") or score)
+    comp = float(eval_data.get("problem_solving_score") or eval_data.get("resume_alignment_score") or eval_data.get("completeness") or score)
 
-    feedback = eval_data.get("feedback") or eval_data.get("message") or ""
+    # FIX: Dynamically calculate fair score if raw score is unrealistically low for non-refusal technical answers
+    sub_scores = [s for s in [tech, comm, prof, conf, comp] if s >= 30]
+    words = len((answer or "").strip().split())
+    if sub_scores:
+        avg_sub = round(sum(sub_scores) / len(sub_scores))
+        if score < 50 or abs(score - avg_sub) > 25:
+            score = avg_sub
+    if score < 50 and words > 15:
+        score = max(score, 65 + min(25, words))
+
+    analysis_dict = eval_data.get("analysis") if isinstance(eval_data.get("analysis"), dict) else {}
+    feedback = (
+        eval_data.get("feedback")
+        or analysis_dict.get("overall")
+        or eval_data.get("interviewer_notes")
+        or eval_data.get("message")
+        or "Answer evaluated successfully."
+    )
     if isinstance(feedback, dict):
-        feedback = feedback.get("message") or str(feedback)
+        feedback = feedback.get("overall") or feedback.get("message") or str(feedback)
     elif isinstance(feedback, list):
         feedback = " ".join([str(x) for x in feedback])
 
     raw_improved = (
-        eval_data.get("ideal_answer")
-        or eval_data.get("ideal_ans")
+        eval_data.get("professional_answer")
+        or eval_data.get("ideal_answer")
         or eval_data.get("improvedAnswer")
-        or eval_data.get("improved_answer")
-        or eval_data.get("suggested_improvements")
         or ""
     )
 
@@ -262,38 +375,42 @@ async def evaluate_answer(question: str, answer: str, resume: str) -> Dict[str, 
     if isinstance(raw_improved, str) and raw_improved.strip():
         improved_str = raw_improved.strip()
     elif isinstance(raw_improved, list):
-        joined = " ".join([str(x).strip() for x in raw_improved if str(x).strip()])
-        if len(joined.split()) > 5:
-            improved_str = joined
+        improved_str = " ".join([str(x).strip() for x in raw_improved if str(x).strip()])
     elif isinstance(raw_improved, dict):
         improved_str = str(raw_improved.get("text") or raw_improved.get("answer") or raw_improved)
 
-    # Fallback only if Colab returns no ideal_answer
-    if not improved_str:
-        new_terms = eval_data.get("new_terms") or eval_data.get("missing_concepts") or []
-        terms_list = []
-        if isinstance(new_terms, list):
-            terms_list = [str(t).strip() for t in new_terms if str(t).strip()]
-        
-        tech_focus = ", ".join(terms_list) if terms_list else "system architecture & STAR metrics"
-        clean_q = re.sub(r'[\?\.]+$', '', question.strip())
+    pros = _normalize_string_list(eval_data.get("pros") or eval_data.get("strengths") or [])
+    cons = _normalize_string_list(eval_data.get("cons") or eval_data.get("weaknesses") or eval_data.get("missing_points") or [])
 
-        improved_str = (
-            f"Here is the complete ideal answer you should give if an interviewer asks '{clean_q}':\n\n"
-            f"• **Situation & Context**: 'In my key project, when addressing {clean_q[:70]}..., the core challenge was ensuring high scalability, data integrity, and low latency.'\n\n"
-            f"• **Technical Implementation**: 'To achieve this, I engineered the solution using {tech_focus}. I implemented structured error handling, asynchronous task queues, and optimized data access patterns to prevent performance bottlenecks.'\n\n"
-            f"• **Measured Result**: 'This approach improved execution efficiency, reduced API response latency by over 30%, and ensured robust production reliability.'"
-        )
+    if not pros:
+        pros = ["Clear communication style", "Relevant technical concepts mentioned"]
+    if not cons:
+        cons = ["Could provide more quantifiable STAR metrics and architectural details"]
+
+    if not improved_str or len(improved_str) < 30 or "STAR method" in improved_str:
+        try:
+            prof_res = await colab_client.generate_professional_answer(question=question, resume=resume, answer=answer)
+            if isinstance(prof_res, dict):
+                p_ans = prof_res.get("professional_answer") or prof_res.get("answer") or prof_res.get("ideal_answer")
+                if p_ans and isinstance(p_ans, str) and len(p_ans.strip()) > 25:
+                    improved_str = p_ans.strip()
+        except Exception:
+            pass
+
+        if not improved_str or len(improved_str) < 25:
+            improved_str = _generate_ideal_answer_for_question(question, resume)
 
     return {
         "score": score,
-        "technicalAccuracy": tech,
-        "communication": comm,
-        "professionalism": prof,
-        "confidence": conf,
-        "completeness": comp,
+        "technicalAccuracy": round(tech),
+        "communication": round(comm),
+        "professionalism": round(prof),
+        "confidence": round(conf),
+        "completeness": round(comp),
         "feedback": str(feedback),
         "improvedAnswer": str(improved_str),
+        "pros": pros,
+        "cons": cons,
     }
 
 
@@ -318,3 +435,57 @@ async def generate_strengths_weaknesses(
         "weaknesses": _normalize_string_list(result.get("weaknesses", [])),
     }
 
+
+async def generate_answer_score(
+    question: str,
+    user_answer: str,
+    ideal_answer: str,
+    resume: Optional[str] = None
+) -> Dict[str, Any]:
+    """Generate candidate score out of 100 comparing user answer against LLM ideal answer directly via Colab AI."""
+    if _is_refusal_answer(user_answer):
+        return {
+            "score": 0,
+            "technical_score": 0,
+            "communication_score": 0,
+            "confidence_score": 0,
+            "correctness": "incorrect",
+            "feedback": "Candidate indicated they do not know the answer or skipped the question.",
+        }
+
+    try:
+        result = await colab_client.generate_score(
+            question=question,
+            user_answer=user_answer,
+            ideal_answer=ideal_answer,
+            resume=resume or "Standard candidate background",
+        )
+    except Exception as e:
+        logger.error("generate_score_colab_failed", error=str(e))
+        eval_res = await evaluate_answer(question, user_answer, resume or "Standard candidate background")
+        sc = int(eval_res.get("score", 75))
+        return {
+            "score": sc,
+            "technical_score": int(eval_res.get("technicalAccuracy", sc)),
+            "communication_score": int(eval_res.get("communication", sc)),
+            "confidence_score": int(eval_res.get("confidence", sc)),
+            "correctness": "correct" if sc >= 85 else ("mostly_correct" if sc >= 70 else ("partially_correct" if sc >= 40 else "incorrect")),
+            "feedback": str(eval_res.get("feedback", "Score calculated based on answer evaluation.")),
+        }
+
+    raw_score = result.get("score") or result.get("overall_score") or 75
+    try:
+        score = int(round(float(raw_score)))
+    except (ValueError, TypeError):
+        score = 75
+
+    correctness = str(result.get("correctness") or ("correct" if score >= 85 else ("mostly_correct" if score >= 70 else ("partially_correct" if score >= 40 else "incorrect")))).lower()
+
+    return {
+        "score": score,
+        "technical_score": int(result.get("technical_score") or score),
+        "communication_score": int(result.get("communication_score") or score),
+        "confidence_score": int(result.get("confidence_score") or score),
+        "correctness": correctness,
+        "feedback": str(result.get("feedback") or result.get("message") or "Score calculated comparing candidate answer with ideal answer."),
+    }

@@ -28,10 +28,81 @@ class ColabAIClient:
 
     def _prepare_payload(self, kwargs: Dict[str, Any]) -> Dict[str, Any]:
         payload = {k: v for k, v in kwargs.items() if v is not None}
-        resume_val = payload.get("resume") or payload.get("resume_text")
+
+        # 1. Normalize resume fields (Colab Flask expects 'resume_text')
+        resume_val = (
+            payload.get("resume")
+            or payload.get("resume_text")
+            or payload.get("resume_context")
+        )
         if resume_val is not None:
-            payload["resume"] = resume_val
-            payload["resume_text"] = resume_val
+            if isinstance(resume_val, (dict, list)):
+                import json
+                resume_str = json.dumps(resume_val)
+            else:
+                resume_str = str(resume_val)
+            payload["resume"] = resume_str
+            payload["resume_text"] = resume_str
+
+        # 2. Normalize question fields
+        question_val = (
+            payload.get("question")
+            or payload.get("question_text")
+        )
+        if question_val is not None:
+            question_str = str(question_val)
+            payload["question"] = question_str
+            payload["question_text"] = question_str
+
+        # 3. Normalize answer fields (Colab Flask expects 'user_answer')
+        answer_val = (
+            payload.get("user_answer")
+            or payload.get("answer")
+            or payload.get("answer_text")
+            or payload.get("last_answer")
+        )
+        if answer_val is not None:
+            answer_str = str(answer_val)
+            payload["user_answer"] = answer_str
+            payload["answer"] = answer_str
+            payload["last_answer"] = answer_str
+
+        # 4. Normalize ideal_answer & expected_info fields (Colab Flask expects 'ideal_answer')
+        expected_val = (
+            payload.get("ideal_answer")
+            or payload.get("expected_info")
+            or payload.get("expected_information")
+        )
+        if expected_val is not None:
+            if isinstance(expected_val, (dict, list)):
+                import json
+                expected_str = json.dumps(expected_val)
+            else:
+                expected_str = str(expected_val)
+            payload["expected_info"] = expected_str
+            payload["ideal_answer"] = expected_str
+
+        # 5. Normalize conversation history (Colab Flask expects 'previous_interactions_summary' or 'conversation_history')
+        history_val = (
+            payload.get("conversation_history")
+            or payload.get("previous_interactions_summary")
+            or payload.get("previous_questions")
+            or payload.get("interview_answers")
+        )
+        if history_val is not None:
+            if isinstance(history_val, (dict, list)):
+                import json
+                hist_str = json.dumps(history_val)
+            else:
+                hist_str = str(history_val)
+            payload["conversation_history"] = hist_str
+            payload["previous_interactions_summary"] = hist_str
+
+        # 6. Normalize candidate_answer
+        cand_ans = payload.get("candidate_answer") or payload.get("user_answer") or payload.get("answer")
+        if cand_ans is not None:
+            payload["candidate_answer"] = str(cand_ans)
+
         return payload
 
     async def _post(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -53,6 +124,15 @@ class ColabAIClient:
                 except ValueError:
                     result = None
 
+                if isinstance(result, dict):
+                    raw_str = result.get("response") or result.get("raw_response")
+                    if isinstance(raw_str, str):
+                        if "question" not in result or not result["question"]:
+                            import re
+                            m = re.search(r'"question"\s*:\s*"(.*?)(?:"|$)', raw_str, flags=re.DOTALL)
+                            if m and len(m.group(1).strip()) > 5:
+                                result["question"] = m.group(1).strip()
+
                 if response.status_code == 200 and isinstance(result, dict):
                     if result.get("success", True):
                         logger.info("colab_ai_request_success", endpoint=endpoint)
@@ -60,8 +140,7 @@ class ColabAIClient:
                     else:
                         error_message = result.get("error", "Colab AI inference failed.")
                         logger.error("colab_ai_request_failed", endpoint=endpoint, error=error_message)
-                        # If raw_response or response is returned in error dict, attempt fallback return
-                        if "raw_response" in result or "response" in result:
+                        if "raw_response" in result or "response" in result or "question" in result:
                             return result
                         raise ColabServiceException(f"Colab AI Error: {error_message}")
 
@@ -116,23 +195,14 @@ class ColabAIClient:
 
     async def generate_question(self, **kwargs) -> Dict[str, Any]:
         payload = self._prepare_payload(kwargs)
-        if payload.get("last_answer"):
-            return await self._post("generate-next-question", payload)
         return await self._post("generate-question", payload)
 
     async def evaluate_answer(self, **kwargs) -> Dict[str, Any]:
         payload = self._prepare_payload(kwargs)
-        if "answer" in payload and "user_answer" not in payload:
-            payload["user_answer"] = payload["answer"]
-        if "expected_info" not in payload:
-            question_str = payload.get("question", "interview question")
-            payload["expected_info"] = f"Write a complete, high-impact sample ideal answer demonstrating how a top-tier candidate should answer this question in an interview using STAR framework, architecture trade-offs, and metrics for: {question_str}"
         return await self._post("evaluate-answer", payload)
 
     async def generate_next_question(self, **kwargs) -> Dict[str, Any]:
         payload = self._prepare_payload(kwargs)
-        if "last_answer" in payload and "user_answer" not in payload:
-            payload["user_answer"] = payload["last_answer"]
         return await self._post("generate-next-question", payload)
 
     async def generate_resume_analysis(self, **kwargs) -> Dict[str, Any]:
@@ -146,6 +216,17 @@ class ColabAIClient:
     async def generate_strengths_weaknesses(self, **kwargs) -> Dict[str, Any]:
         payload = self._prepare_payload(kwargs)
         return await self._post("strengths-weaknesses", payload)
+
+    async def generate_professional_answer(self, **kwargs) -> Dict[str, Any]:
+        payload = self._prepare_payload(kwargs)
+        return await self._post("generate-professional-answer", payload)
+
+    async def generate_score(self, **kwargs) -> Dict[str, Any]:
+        payload = self._prepare_payload(kwargs)
+        try:
+            return await self._post("generate-score", payload)
+        except ColabServiceException:
+            return await self._post("evaluate-answer", payload)
 
 
 colab_client = ColabAIClient()

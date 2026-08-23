@@ -9,6 +9,7 @@ type ResumeItem = {
   name: string;
   url: string;
   uploadedAt: string;
+  parsedContent?: string;
 };
 
 export function useResumes() {
@@ -27,6 +28,7 @@ export function useResumes() {
           name: String(resume.name),
           url: String(resume.url),
           uploadedAt: String(resume.uploadedAt),
+          parsedContent: resume.parsedContent || resume.raw_text || '',
         }));
 
         return resumes;

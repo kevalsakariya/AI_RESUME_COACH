@@ -61,6 +61,7 @@ class InterviewService:
 
         # Call Colab AI to Generate First Question
         ai_result = await colab_client.generate_question(
+            resume=resume.raw_text if resume and resume.raw_text else str(resume_ctx),
             resume_context=resume_ctx,
             interview_context=interview_ctx,
             memory=memory_ctx,

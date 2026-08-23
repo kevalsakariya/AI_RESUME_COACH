@@ -64,17 +64,22 @@ export default function Home() {
 
   const handleResumeUploaded = (uploadedResume: Record<string, unknown>) => {
     console.log('Resume uploaded:', uploadedResume);
-    
-    // Handle both old and new API response formats
-    if (uploadedResume.resume && typeof uploadedResume.resume === 'object') {
-      // New format: { analysis, resume }
-      setResume(uploadedResume.resume as UploadedResume);
-    } else if (isUploadedResume(uploadedResume)) {
-      // Old format: direct resume object
-      setResume(uploadedResume);
-    } else {
-      console.error('Invalid resume format:', uploadedResume);
-    }
+    const newResumeObj = (
+      uploadedResume.resume && typeof uploadedResume.resume === 'object'
+        ? uploadedResume.resume
+        : uploadedResume
+    ) as Record<string, unknown>;
+
+    setResume((prev) => {
+      const merged = { ...prev, ...newResumeObj };
+      const incomingText = newResumeObj.parsedContent || newResumeObj.raw_text || newResumeObj.text;
+      if (incomingText && typeof incomingText === 'string' && incomingText.trim().length > 0) {
+        merged.parsedContent = incomingText;
+      } else if (prev?.parsedContent) {
+        merged.parsedContent = prev.parsedContent;
+      }
+      return merged as UploadedResume;
+    });
   };
 
   const handleStartInterview = (interviewConfig: InterviewConfig) => {

@@ -21,6 +21,8 @@ interface InterviewEvaluation {
   completeness?: number;
   feedback: string;
   improvedAnswer?: string;
+  pros?: string[];
+  cons?: string[];
 }
 
 export interface InterviewResultsData {
@@ -64,17 +66,30 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
     alert('Share functionality');
   }, []);
 
-  // Compute robust final score so it's never 0
+  // Compute robust final score so it's never 0 or hardcoded constant
   const finalScore = React.useMemo(() => {
     if (typeof score === 'number' && score > 0) return score;
     if (evaluations && evaluations.length > 0) {
-      const validScores = evaluations.map((e) => e.score).filter((s) => typeof s === 'number' && s > 0);
+      const validScores = evaluations
+        .map((e) => e.score || e.technicalAccuracy)
+        .filter((s): s is number => typeof s === 'number' && s > 0);
       if (validScores.length > 0) {
         return Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length);
       }
     }
-    return 78;
-  }, [score, evaluations]);
+    if (answers && answers.length > 0) {
+      const perAnswerScores = answers.map((a) => {
+        const cleanAns = (a.answer || '').trim().toLowerCase();
+        const words = cleanAns.split(/\s+/).length;
+        if (!cleanAns || ['idk', "i don't know", 'dont know', 'no idea', 'skip', 'pass'].includes(cleanAns) || (words < 4 && ['know', 'sure', 'idea'].some(w => cleanAns.includes(w)))) {
+          return 20;
+        }
+        return Math.min(95, Math.max(25, 40 + (words > 35 ? 35 : words > 15 ? 20 : 5)));
+      });
+      return Math.round(perAnswerScores.reduce((a, b) => a + b, 0) / perAnswerScores.length);
+    }
+    return 50;
+  }, [score, evaluations, answers]);
 
   // Calculate averages
   const avgScores = React.useMemo(() => {
@@ -254,23 +269,23 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: 0.4 }}
               >
-                <h3 className="text-xl font-semibold mb-3 text-green-700 flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-green-100 flex items-center justify-center">
-                    ✓
+                <h3 className="text-lg font-bold mb-3 text-emerald-950 flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 bg-emerald-600 text-white text-xs font-bold px-2.5 py-1 rounded-full shadow-xs">
+                    ✓ True
                   </span>
-                  Strengths
+                  Overall Pros (Key Strengths)
                 </h3>
                 <ul className="space-y-2">
                   {strengths.map((strength: string, index: number) => (
                     <motion.li
                       key={index}
-                      className="flex items-start p-3 bg-green-50 rounded-lg"
+                      className="flex items-start p-3 bg-emerald-50/90 rounded-xl border border-emerald-200/80 shadow-xs"
                       initial={{ opacity: 0, x: -10 }}
                       animate={{ opacity: 1, x: 0 }}
                       transition={{ delay: 0.5 + index * 0.1 }}
                     >
-                      <span className="text-green-600 mr-2 mt-0.5">•</span>
-                      <span className="text-gray-700">{strength}</span>
+                      <span className="text-emerald-600 mr-2 mt-0.5 font-bold">•</span>
+                      <span className="text-emerald-950 font-medium text-sm">{renderSafeString(strength)}</span>
                     </motion.li>
                   ))}
                 </ul>
@@ -283,23 +298,23 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: 0.4 }}
               >
-                <h3 className="text-xl font-semibold mb-3 text-orange-700 flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-orange-100 flex items-center justify-center">
-                    !
+                <h3 className="text-lg font-bold mb-3 text-rose-950 flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 bg-rose-600 text-white text-xs font-bold px-2.5 py-1 rounded-full shadow-xs">
+                    ✕ False
                   </span>
-                  Areas for Improvement
+                  Overall Cons (Areas to Improve)
                 </h3>
                 <ul className="space-y-2">
                   {weaknesses.map((weakness: string, index: number) => (
                     <motion.li
                       key={index}
-                      className="flex items-start p-3 bg-orange-50 rounded-lg"
+                      className="flex items-start p-3 bg-rose-50/90 rounded-xl border border-rose-200/80 shadow-xs"
                       initial={{ opacity: 0, x: 10 }}
                       animate={{ opacity: 1, x: 0 }}
                       transition={{ delay: 0.5 + index * 0.1 }}
                     >
-                      <span className="text-orange-600 mr-2 mt-0.5">•</span>
-                      <span className="text-gray-700">{weakness}</span>
+                      <span className="text-rose-600 mr-2 mt-0.5 font-bold">•</span>
+                      <span className="text-rose-950 font-medium text-sm">{renderSafeString(weakness)}</span>
                     </motion.li>
                   ))}
                 </ul>
@@ -317,13 +332,13 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
         >
           <Card variant="elevated">
             <CardHeader>
-              <CardTitle className="text-2xl">Detailed Feedback</CardTitle>
+              <CardTitle className="text-2xl">Detailed Feedback per Question</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               {evaluations.map((evaluation: InterviewEvaluation, index: number) => (
                 <motion.div
                   key={index}
-                  className="border border-gray-200 rounded-xl overflow-hidden"
+                  className="border border-gray-200 rounded-xl overflow-hidden shadow-sm"
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.7 + index * 0.1 }}
@@ -380,10 +395,53 @@ export default function InterviewResults({ results, onReset }: InterviewResultsP
                             <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-1">Feedback:</span>
                             <p className="text-sm text-gray-700 leading-relaxed">{renderSafeString(evaluation.feedback)}</p>
                           </div>
+
+                          {evaluation.pros && evaluation.pros.length > 0 && (
+                            <div className="p-3 bg-emerald-50/90 rounded-xl border border-emerald-200/80 shadow-xs">
+                              <div className="flex items-center gap-1.5 mb-1.5">
+                                <span className="inline-flex items-center gap-1 bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow-xs">
+                                  ✓ True
+                                </span>
+                                <span className="text-xs font-bold text-emerald-950">Pros (Strengths):</span>
+                              </div>
+                              <ul className="space-y-1">
+                                {evaluation.pros.map((p, pIdx) => (
+                                  <li key={pIdx} className="text-xs text-emerald-950 flex items-start gap-1">
+                                    <span className="text-emerald-600 font-bold">•</span>
+                                    <span>{renderSafeString(p)}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {evaluation.cons && evaluation.cons.length > 0 && (
+                            <div className="p-3 bg-rose-50/90 rounded-xl border border-rose-200/80 shadow-xs">
+                              <div className="flex items-center gap-1.5 mb-1.5">
+                                <span className="inline-flex items-center gap-1 bg-rose-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow-xs">
+                                  ✕ False
+                                </span>
+                                <span className="text-xs font-bold text-rose-950">Cons (Areas to Improve):</span>
+                              </div>
+                              <ul className="space-y-1">
+                                {evaluation.cons.map((c, cIdx) => (
+                                  <li key={cIdx} className="text-xs text-rose-950 flex items-start gap-1">
+                                    <span className="text-rose-600 font-bold">•</span>
+                                    <span>{renderSafeString(c)}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
                           {evaluation.improvedAnswer && (
-                            <div className="p-3 bg-gradient-to-br from-blue-50 to-purple-50 rounded-lg border border-blue-200">
-                              <p className="text-xs font-semibold text-blue-800 mb-1">Actual Ideal Answer (How you should answer if an interviewer asks this question):</p>
-                              <p className="text-sm text-blue-900 leading-relaxed">{renderSafeString(evaluation.improvedAnswer)}</p>
+                            <div className="p-3.5 bg-gradient-to-br from-slate-900 via-indigo-950 to-purple-950 text-white rounded-xl border border-indigo-500/40 shadow-md">
+                              <div className="flex items-center gap-1.5 mb-1.5">
+                                <span className="inline-flex items-center gap-1 bg-amber-400 text-slate-950 text-[10px] font-bold px-2 py-0.5 rounded-md shadow-xs">
+                                  💡 Actual Ideal Answer
+                                </span>
+                              </div>
+                              <p className="text-xs text-indigo-100 leading-relaxed font-mono whitespace-pre-wrap">{renderSafeString(evaluation.improvedAnswer)}</p>
                             </div>
                           )}
                         </div>

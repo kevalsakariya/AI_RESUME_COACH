@@ -24,3 +24,26 @@ export function useInterviewEvaluation() {
     },
   });
 }
+
+interface ScoreVariables {
+  question: string;
+  user_answer: string;
+  ideal_answer?: string;
+  resume?: unknown;
+}
+
+export function useInterviewScore() {
+  return useMutation({
+    mutationFn: async ({ question, user_answer, ideal_answer, resume }: ScoreVariables) => {
+      const response = await axios.post(
+        `${API_BASE_URL}/api/v1/interview/score`,
+        { question, user_answer, ideal_answer, resume },
+        {
+          withCredentials: true,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+      return response.data;
+    },
+  });
+}

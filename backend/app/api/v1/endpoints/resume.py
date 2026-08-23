@@ -30,14 +30,14 @@ def _resolve_content_type(file_name: str | None, content_type: str | None) -> st
     if not file_name:
         return None
 
-    lower_name = file_name.lower()
-    if lower_name.endswith(".pdf"):
+    clean_name = file_name.strip().lower()
+    if clean_name.endswith(".pdf") or ".pdf" in clean_name:
         return "application/pdf"
-    if lower_name.endswith(".doc"):
-        return "application/msword"
-    if lower_name.endswith(".docx"):
+    if clean_name.endswith(".docx") or ".docx" in clean_name:
         return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    if lower_name.endswith(".txt"):
+    if clean_name.endswith(".doc") or ".doc" in clean_name:
+        return "application/msword"
+    if clean_name.endswith(".txt"):
         return "text/plain"
     return None
 
@@ -101,7 +101,7 @@ async def upload_resume(request: Request, file: UploadFile = None, db: AsyncSess
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "text/plain",
         }
-        if resolved_content_type not in valid_types:
+        if resolved_content_type not in valid_types and not data.startswith(b"%PDF") and not data.startswith(b"PK"):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only PDF, DOC, DOCX, or TXT files are allowed")
 
         # Save to database with URL only (text extraction deferred)
@@ -151,67 +151,62 @@ async def upload_resume(request: Request, file: UploadFile = None, db: AsyncSess
             await db.commit()
             print("Database commit successful")
             
-            # Extract text from the file if URL is available
-            if file_url:
-                print(f"Starting text extraction from URL: {file_url}")
+            # Extract text from the uploaded bytes (data)
+            parsed_content = ""
+            text_extracted = False
+            try:
+                resolved_content_type = _resolve_content_type(file_name, file.content_type if file else None)
+                extracted = extract_text_from_bytes(data, resolved_content_type or "")
+                if extracted and not extracted.startswith("PDF text extraction failed") and not extracted.startswith("Document text extraction failed"):
+                    parsed_content = extracted
+                    text_extracted = True
+                    print("\n==================================================")
+                    print("[RESUME TEXT PARSED SUCCESSFULLY]")
+                    print(f"File Name: {file_name}")
+                    print(f"Total Length: {len(parsed_content)} characters")
+                    print("LAST 150 CHARACTERS OF PARSED RESUME TEXT:")
+                    print(parsed_content[-150:] if len(parsed_content) >= 150 else parsed_content)
+                    print("==================================================\n")
+                else:
+                    parsed_content = extracted or ""
+                    print("\n==================================================")
+                    print(f"[RESUME TEXT PARSING FAILED OR EMPTY]: {parsed_content}")
+                    print("==================================================\n")
+            except Exception as e:
+                print(f"Text extraction error: {str(e)}")
+                import traceback
+                traceback.print_exc()
+
+            if parsed_content and text_extracted:
                 try:
-                    # Determine content type from file name
-                    resolved_content_type = _resolve_content_type(file_name, None)
-                    
-                    # Extract text from file
-                    parsed_content = extract_text_from_bytes(data, resolved_content_type or "")
-                    print(f"Successfully extracted text, length: {len(parsed_content)}")
-                    
-                    # Update database with extracted text
                     await resume_repo.update_resume_text(resume.id, parsed_content)
                     await db.commit()
                     print("Text extraction and database update successful")
-                    
-                    # Add to vector database (non-blocking)
-                    try:
-                        add_resume_embedding(
-                            resume_id=f"resume-{user.id}",
-                            text=parsed_content,
-                            metadata={"userId": user.id, "fileName": file_name},
-                        )
-                        print("Successfully added to vector database")
-                    except Exception as e:
-                        # Log but don't fail if vector embedding fails
-                        print(f"Warning: Failed to add resume embedding: {str(e)}")
-                    
-                    return {
-                        "resume": {
-                            "id": str(resume.id),
-                            "userId": user.id,
-                            "fileName": file_name,
-                            "fileUrl": file_url or "",
-                            "textExtracted": True
-                        }
-                    }
                 except Exception as e:
-                    print(f"Text extraction error: {str(e)}")
-                    import traceback
-                    traceback.print_exc()
-                    # Return success even if text extraction fails
-                    return {
-                        "resume": {
-                            "id": str(resume.id),
-                            "userId": user.id,
-                            "fileName": file_name,
-                            "fileUrl": file_url or "",
-                            "textExtracted": False
-                        }
-                    }
-            else:
-                return {
-                    "resume": {
-                        "id": str(resume.id),
-                        "userId": user.id,
-                        "fileName": file_name,
-                        "fileUrl": file_url or "",
-                        "textExtracted": False
-                    }
+                    print(f"Failed to update resume text in DB: {str(e)}")
+
+            if parsed_content and text_extracted:
+                try:
+                    add_resume_embedding(
+                        resume_id=f"resume-{user.id}",
+                        text=parsed_content,
+                        metadata={"userId": user.id, "fileName": file_name},
+                    )
+                    print("Successfully added to vector database")
+                except Exception as e:
+                    print(f"Warning: Failed to add resume embedding: {str(e)}")
+
+            return {
+                "resume": {
+                    "id": str(resume.id),
+                    "userId": user.id,
+                    "fileName": file_name,
+                    "fileUrl": file_url or "",
+                    "textExtracted": text_extracted,
+                    "parsedContent": parsed_content,
+                    "raw_text": parsed_content,
                 }
+            }
         except Exception as e:
             print(f"Database error: {str(e)}")
             import traceback
@@ -245,7 +240,16 @@ async def review_resume(request: Request) -> Dict[str, Any]:
 
 
 def extract_text_from_bytes(buffer: bytes, content_type: str) -> str:
-    if content_type == "application/pdf":
+    # 1. PDF Magic Header check (b"%PDF") or PDF Content-Type
+    if content_type == "application/pdf" or buffer.startswith(b"%PDF"):
+        try:
+            from app.services.document_parser import document_parser
+            extracted = document_parser.extract_text_from_pdf(buffer)
+            if extracted and extracted.strip():
+                return extracted
+        except Exception as py_err:
+            print(f"PyMuPDF extraction error: {py_err}")
+
         try:
             from pypdf import PdfReader
             import io
@@ -253,33 +257,36 @@ def extract_text_from_bytes(buffer: bytes, content_type: str) -> str:
             reader = PdfReader(io.BytesIO(buffer))
             pages = [page.extract_text() or "" for page in reader.pages]
             text = "\n".join(pages)
-            # Clean up any null bytes or invalid characters
             text = text.replace('\x00', '').replace('\x0b', '').replace('\x0c', '')
             if text.strip():
                 return text
-            else:
-                return "PDF text extraction failed - no readable text found"
         except Exception as e:
-            print(f"PDF extraction error: {str(e)}")
-            return "PDF text extraction failed - unable to parse PDF"
+            print(f"pypdf extraction error: {str(e)}")
 
-    if content_type == "text/plain":
-        return buffer.decode("utf-8", errors="ignore")
+        return "PDF text extraction failed - no readable text found"
 
-    if content_type in {
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/msword",
-    }:
+    # 2. DOCX Magic Header check (b"PK\x03\x04") or DOCX Content-Type
+    if buffer.startswith(b"PK") or "wordprocessingml" in content_type or "msword" in content_type:
         try:
             from docx import Document
             import io
 
             document = Document(io.BytesIO(buffer))
-            return "\n".join(paragraph.text for paragraph in document.paragraphs)
-        except Exception:
-            return buffer.decode("utf-8", errors="ignore")
+            text = "\n".join(paragraph.text for paragraph in document.paragraphs if paragraph.text.strip())
+            if text.strip():
+                return text
+        except Exception as docx_err:
+            print(f"DOCX extraction error: {docx_err}")
 
-    return buffer.decode("utf-8", errors="ignore")
+    # 3. Plain text UTF-8 decode fallback
+    try:
+        decoded = buffer.decode("utf-8", errors="ignore").strip()
+        if decoded and not decoded.startswith("%PDF") and not decoded.startswith("PK"):
+            return decoded
+    except Exception:
+        pass
+
+    return "Document text extraction failed - unable to parse document text"
 
 
 @router.get("/list")
@@ -315,6 +322,8 @@ async def list_resumes(request: Request, db: AsyncSession = Depends(get_db)) -> 
                 "name": resume.file_name,
                 "url": resume.file_path or "",
                 "uploadedAt": resume.created_at.isoformat(),
+                "parsedContent": resume.raw_text or "",
+                "raw_text": resume.raw_text or "",
             }
             for resume in resumes
         ]

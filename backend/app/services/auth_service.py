@@ -49,6 +49,15 @@ def require_current_user(request: Request) -> Any:
     raise UnauthorizedException("Authentication required. Please login to continue.")
 
 
+def get_current_user_optional(request: Request) -> Any:
+    """Extract user info if available, or return a guest user fallback."""
+    try:
+        return require_current_user(request)
+    except Exception:
+        return SimpleNamespace(id="guest-user", email="guest@example.com")
+
+
+
 class AuthService:
     def __init__(self, session: AsyncSession):
         self.user_repo = UserRepository(session)
